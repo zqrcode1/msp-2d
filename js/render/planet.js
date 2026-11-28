@@ -57,6 +57,7 @@ function loadMiaoxingTexture() {
         _miaoxingTex.ready = true;
         _miaoxingTex.loading = false;
         _miaoxingTex.cache = null;
+        _srcData = null;   // 新图到位，源像素缓存作废
         console.log('[喵星] 贴图已加载 ' + img.width + 'x' + img.height);
     };
     img.onerror = function () {
@@ -68,20 +69,44 @@ function loadMiaoxingTexture() {
 }
 loadMiaoxingTexture();
 
-// 把贴图按球面投影烘成一张正方形离屏图
-function _bakeMiaoxingDisc(sizePx, rotRad) {
-    if (typeof document === 'undefined' || !_miaoxingTex.img) return null;
+// 源图像素缓存：烘焙只跟「哪张图」有关，跟尺寸/角度无关 —— 解码一次反复用。
+// 旧实现每 ~0.3s 重烘一次，每次都把整张 2048×1024 源图重新 drawImage +
+// getImageData，纯浪费。
+let _srcData = null;   // { img, data, sw, sh }
 
+function _sourceData() {
     const img = _miaoxingTex.img;
-    const sw = img.width, sh = img.height;
+    if (typeof document === 'undefined' || !img) return null;
+    if (_srcData && _srcData.img === img) return _srcData;
 
-    // 先把源图画到离屏 canvas，拿到像素数据
+    const sw = img.width, sh = img.height;
     const srcCv = document.createElement('canvas');
     srcCv.width = sw;
     srcCv.height = sh;
     const sc = srcCv.getContext('2d');
     sc.drawImage(img, 0, 0);
-    const sd = sc.getImageData(0, 0, sw, sh).data;
+    let sd;
+    try {
+        sd = sc.getImageData(0, 0, sw, sh).data;
+    } catch (e) {
+        // canvas 被污染（file:// 直接双击打开时图片按跨域资源处理）：像素读不了
+        // = 整条烘焙管线不可用。标记失败退纯色球 —— 绝不能让异常冒出去，
+        // 否则渲染循环每帧都炸（表现就是「游戏坏掉啥都没法做」）。
+        _miaoxingTex.ready = false;
+        _miaoxingTex.failed = true;
+        _miaoxingTex.cache = null;
+        console.warn('[喵星] 贴图像素不可读（canvas 污染，可能是 file:// 直开），退回纯色球');
+        return null;
+    }
+    _srcData = { img: img, data: sd, sw: sw, sh: sh };
+    return _srcData;
+}
+
+// 把贴图按球面投影烘成一张正方形离屏图
+function _bakeMiaoxingDisc(sizePx, rotRad) {
+    const src = _sourceData();
+    if (!src) return null;
+    const sd = src.data, sw = src.sw, sh = src.sh;
 
     const cv = document.createElement('canvas');
     cv.width = sizePx;

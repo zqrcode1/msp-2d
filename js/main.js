@@ -3218,6 +3218,10 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             } catch (e) {
                 console.warn('[地形] 重新摆位失败:', e);
             }
+        }).catch(function (err) {
+            // loadTerrain 目前内部全 try/catch、只 resolve 不 reject ——
+            // 这层是保险丝：将来加载逻辑改动抛了错，也别变成 unhandled rejection。
+            console.warn('[地形] 加载异常（无地形继续玩）:', err);
         });
 
         requestAnimationFrame(gameLoop);
@@ -3444,9 +3448,12 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                     delete rocket.thrustPower;   // 老存档里的固定推力已经不用了（现在按质量算）
                     if (typeof rocket.teleporting === 'boolean') delete rocket.teleporting;
                     rocket.angle = ((rocket.angle % 360) + 360) % 360;
-                    // 旧比例的存档位置可能落在星球内部（数值也异常）—— 直接放回地面
+                    // 旧比例的存档位置可能落在星球内部（数值也异常）—— 直接放回地面。
+                    // 【判据必须是地表半径，不是平均半径】海域的地表可比平均半径低
+                    // 25km（宏观海沟）——合法落在海面的档，用旧判据会被误判成
+                    // 「在星球内部」而强制重摆回发射场。
                     const rr = Math.hypot(rocket.x - planet.x, rocket.y - planet.y);
-                    if (!isFinite(rr) || rr < planet.radius) {
+                    if (!isFinite(rr) || rr < groundRadiusAtWorld(rocket.x, rocket.y)) {
                         placeOnSurface();
                     }
                     camera.zoom = Math.max(camera.minZoom, Math.min(camera.maxZoom, camera.zoom));
@@ -3499,6 +3506,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 重新绑定，所以一律用 getter 取最新值，不能导出快照。
         export const __test = {
             surfaceAltitudePx,   // 测试用：离地高度（考虑地形起伏）
+            groundRadiusAtWorld, // 测试用：某点的地表半径（碰撞真值）
             get rocket() { return rocket; },
             get planet() { return planet; },
             get camera() { return camera; },

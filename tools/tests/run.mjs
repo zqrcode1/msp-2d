@@ -743,6 +743,63 @@ test('[多船] 残骸撞地回归：lowestCollisionPointFor 曾漏挂 hit.ground
     resetToGround();
 });
 
+// —— [读档] 负海拔回归：驱动真实 loadGame 管线（临时 /api/load 桩），再同步断言 ——
+// loadGame 是 fetch→promise 链，测试里用微任务排空等它走完（setImmediate 是宏任务，
+// 保证链上的微任务全部先跑完）。
+{
+    // 找一个地表半径比平均半径低 400px 以上的角度（海域/海沟）
+    let ang = null, gr = 0;
+    for (let a = 0; a < 360; a += 0.5) {
+        const rad = a * Math.PI / 180;
+        const rr = t.groundRadiusAtWorld(planet.x + Math.cos(rad) * planet.radius,
+                                         planet.y + Math.sin(rad) * planet.radius);
+        if (rr < planet.radius - 400) { ang = rad; gr = rr; break; }
+    }
+    const ux = Math.cos(ang), uy = Math.sin(ang);
+    const mkSave = (radius, landedIn) => ({
+        rocket: { x: planet.x + ux * radius, y: planet.y + uy * radius,
+                  vx: 0, vy: 0, angle: 90, state: 'idle', landed: landedIn,
+                  throttle: 0, fuel: 1 },
+        camera: { x: planet.x + ux * radius, y: planet.y + uy * radius, zoom: 0.01 },
+    });
+    const drives = [
+        { name: 'sea',  data: mkSave(gr, true) },                    // 踩在海面上（合法，低于平均半径）
+        { name: 'deep', data: mkSave(planet.radius * 0.5, false) },  // 真在星球内部（旧比例坏档）
+    ];
+    const afterLoad = {};
+    const origFetch = globalThis.fetch;
+    if (ang !== null) {
+        try {
+            for (const d of drives) {
+                globalThis.fetch = (u) => String(u).indexOf('/api/load') >= 0
+                    ? Promise.resolve({ ok: true, json: () => Promise.resolve(d.data) })
+                    : origFetch(u);
+                window.loadGame();
+                await new Promise(r => setImmediate(r));
+                await new Promise(r => setImmediate(r));
+                afterLoad[d.name] = { x: t.rocket.x, y: t.rocket.y };
+            }
+        } finally {
+            globalThis.fetch = origFetch;
+            resetToGround();
+        }
+    }
+
+    test('[读档] 海域落点（地表低于平均半径）是合法档：不得误判内部而重摆回发射场', () => {
+        assert(ang !== null && afterLoad.sea, '应能找到海域角度且驱动完成');
+        const dSea = Math.hypot(afterLoad.sea.x - planet.x, afterLoad.sea.y - planet.y);
+        near(dSea, gr, 2, '海域落点半径应原样保留');
+        assert(dSea < planet.radius, '用例前提：该落点确实低于平均半径');
+    });
+
+    test('[读档] 真在星球内部的旧比例坏档：仍应放回地面', () => {
+        assert(ang !== null && afterLoad.deep, '驱动应完成');
+        const dDeep = Math.hypot(afterLoad.deep.x - planet.x, afterLoad.deep.y - planet.y);
+        assert(dDeep > planet.radius - 900,
+               `内部坏档应被放回地表：现在半径 ${dDeep.toFixed(0)}（平均 ${planet.radius}）`);
+    });
+}
+
 test('[多船] 新发射归档：换船不覆盖旧船，两船可切换', () => {
     resetToGround();
     // 当前船（默认船）归档 → 换一艘新船 → 旧船应还在世界里且可接管
