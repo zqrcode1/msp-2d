@@ -418,35 +418,31 @@ function roundRect(c, x, y, w, h, r) {
 function drawCapsule(c, x, y, w, h) {
     const cx = x + w / 2;
 
-    // ---- 1) 顶部对接环 ----
-    const ringH = h * 0.13;
-    const ringW = w * 0.42;
-    roundRect(c, cx - ringW / 2, y, ringW, ringH, ringH * 0.35);
-    const ringGrad = c.createLinearGradient(cx - ringW / 2, 0, cx + ringW / 2, 0);
-    ringGrad.addColorStop(0, '#7d8894');
-    ringGrad.addColorStop(0.4, '#c3ccd6');
-    ringGrad.addColorStop(1, '#69737e');
-    c.fillStyle = ringGrad;
-    c.fill();
+    // ---- 1) 顶部对接环（直角，宽度 = 舱体顶部 = 降落伞底部）----
+    const ringH = h * 0.10;
+    const ringW = w * 0.58;
+    c.fillStyle = '#b8c2cd';
+    c.fillRect(cx - ringW / 2, y, ringW, ringH);
+    c.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    c.fillRect(cx - ringW / 2 + 1, y + 1, Math.max(2, ringW * 0.14), ringH - 2);
+    c.fillStyle = 'rgba(0, 0, 0, 0.20)';
+    c.fillRect(cx + ringW / 2 - Math.max(3, ringW * 0.14), y + 1,
+               Math.max(2, ringW * 0.14), ringH - 2);
     c.strokeStyle = '#5a636d';
     c.lineWidth = 1;
-    c.stroke();
+    c.strokeRect(cx - ringW / 2 + 0.5, y + 0.5, ringW - 1, ringH - 1);
 
-    // ---- 2) 舱体（上窄下宽的圆角梯形，模拟 SFS 的锥形舱）----
+    // ---- 2) 舱体：上窄下宽的直角梯形 ----
     const bodyTop = y + ringH * 0.75;
     const bodyBot = y + h * 0.80;
-    const topW = w * 0.60;
+    const topW = w * 0.58;   // 和降落伞底部对齐
     const botW = w * 0.98;
 
     c.beginPath();
-    c.moveTo(cx - topW / 2, bodyTop + 3);
-    c.quadraticCurveTo(cx - topW / 2 - 2, bodyTop, cx - topW / 2 + 3, bodyTop);
-    c.lineTo(cx + topW / 2 - 3, bodyTop);
-    c.quadraticCurveTo(cx + topW / 2 + 2, bodyTop, cx + topW / 2, bodyTop + 3);
-    c.lineTo(cx + botW / 2, bodyBot - 3);
-    c.quadraticCurveTo(cx + botW / 2, bodyBot, cx + botW / 2 - 3, bodyBot);
-    c.lineTo(cx - botW / 2 + 3, bodyBot);
-    c.quadraticCurveTo(cx - botW / 2, bodyBot, cx - botW / 2, bodyBot - 3);
+    c.moveTo(cx - topW / 2, bodyTop);
+    c.lineTo(cx + topW / 2, bodyTop);
+    c.lineTo(cx + botW / 2, bodyBot);
+    c.lineTo(cx - botW / 2, bodyBot);
     c.closePath();
 
     // 银白金属渐变（左亮右暗，做出圆柱感）
@@ -479,27 +475,42 @@ function drawCapsule(c, x, y, w, h) {
     c.fillRect(cx - botW / 2, bodyBot - h * 0.06, botW, h * 0.025);
     c.restore();
 
-    // ---- 3) 侧面舷窗（深蓝玻璃 + 高光）----
-    const winR = w * 0.115;
-    const winY = bodyTop + (bodyBot - bodyTop) * 0.42;
-    for (const ox of [-w * 0.16, w * 0.16]) {
-        c.beginPath();
-        c.arc(cx + ox, winY, winR, 0, Math.PI * 2);
-        const wg = c.createRadialGradient(cx + ox - winR * 0.3, winY - winR * 0.3, winR * 0.1, cx + ox, winY, winR);
-        wg.addColorStop(0, '#7fc4ff');
-        wg.addColorStop(0.55, '#2f7fc4');
-        wg.addColorStop(1, '#123a5e');
-        c.fillStyle = wg;
-        c.fill();
-        c.strokeStyle = '#4a5a6a';
-        c.lineWidth = 1.4;
-        c.stroke();
-        // 玻璃高光
-        c.beginPath();
-        c.arc(cx + ox - winR * 0.3, winY - winR * 0.32, winR * 0.28, 0, Math.PI * 2);
-        c.fillStyle = 'rgba(255,255,255,0.6)';
-        c.fill();
+    // ---- 3) 舷窗：一个深蓝色梯形 ----
+    const winTopY = bodyTop + (bodyBot - bodyTop) * 0.18;
+    const winBotY = bodyTop + (bodyBot - bodyTop) * 0.52;
+
+    function bodyHalfWAt(f) {
+        return (topW + (botW - topW) * f) / 2;
     }
+    const fTop = (winTopY - bodyTop) / (bodyBot - bodyTop);
+    const fBot = (winBotY - bodyTop) / (bodyBot - bodyTop);
+    const winTopHalf = bodyHalfWAt(fTop) * 0.62;
+    const winBotHalf = bodyHalfWAt(fBot) * 0.62;
+
+    c.beginPath();
+    c.moveTo(cx - winTopHalf, winTopY);
+    c.lineTo(cx + winTopHalf, winTopY);
+    c.lineTo(cx + winBotHalf, winBotY);
+    c.lineTo(cx - winBotHalf, winBotY);
+    c.closePath();
+    c.fillStyle = '#16303f';
+    c.fill();
+    c.strokeStyle = '#0d1f2a';
+    c.lineWidth = Math.max(1.5, w * 0.012);
+    c.stroke();
+
+    // 左上角反光
+    c.save();
+    c.clip();
+    c.fillStyle = 'rgba(140, 200, 240, 0.28)';
+    c.beginPath();
+    c.moveTo(cx - winTopHalf, winTopY);
+    c.lineTo(cx - winTopHalf + winTopHalf * 0.9, winTopY);
+    c.lineTo(cx - winBotHalf + winBotHalf * 0.9, winBotY);
+    c.lineTo(cx - winBotHalf, winBotY);
+    c.closePath();
+    c.fill();
+    c.restore();
 
     // ---- 4) 底部隔热盾（黑色烧蚀层，边缘略宽）----
     const shieldH = y + h - bodyBot;
@@ -547,9 +558,17 @@ function drawPart(p, isSelected) {
         // 燃料箱：竖条纹 + 液位线
         const grad = ctx.createLinearGradient(r.x, 0, r.x + r.w, 0);
         grad.addColorStop(0, '#cfd9e4'); grad.addColorStop(0.35, t.body); grad.addColorStop(1, '#b9c6d4');
-        roundRect(ctx, r.x, r.y, r.w, r.h, 4);
-        ctx.fillStyle = grad; ctx.fill();
-        ctx.strokeStyle = t.edge; ctx.lineWidth = 1.5; ctx.stroke();
+        // 直角矩形（去圆角）
+        ctx.fillStyle = t.body;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        // 左侧高光 / 右侧暗边（代替渐变）
+        const hiW = Math.max(2, r.w * 0.10);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.40)';
+        ctx.fillRect(r.x + 1, r.y + 1, hiW, r.h - 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+        ctx.fillRect(r.x + r.w - hiW - 1, r.y + 1, hiW, r.h - 2);
+        ctx.strokeStyle = t.edge; ctx.lineWidth = 1.5;
+        ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
         // 橙色警示带（表示这是油箱）
         ctx.fillStyle = t.accent;
         const bandH = Math.max(3, r.h * 0.07);
@@ -561,13 +580,33 @@ function drawPart(p, isSelected) {
         // 包好的降落伞：小的方形伞包，水平居中、垂直贴住格子底边。
         // 贴底是故意的 —— 伞总是装在顶段，下面是指令舱/燃料箱，
         // 居中会两边各空出一截，看起来和下面的积木「连不上」。
-        const pw = r.w * 0.43, ph = r.h * 0.43;
+        const pw = r.w * 0.58, ph = r.h * 0.43;
         const px = r.x + (r.w - pw) / 2;
         const py = r.y + r.h - ph;   // 贴住格子底边
         const grad = ctx.createLinearGradient(px, 0, px + pw, 0);
         grad.addColorStop(0, '#7a4a16'); grad.addColorStop(0.4, '#b5762a'); grad.addColorStop(1, '#8a5a20');
-        roundRect(ctx, px, py, pw, ph, 5);
-        ctx.fillStyle = grad; ctx.fill();
+        // 梯形（上窄下宽）
+        const cTopW = pw * 0.52;
+        const cTopX = px + (pw - cTopW) / 2;
+        function chutePath() {
+            ctx.beginPath();
+            ctx.moveTo(cTopX, py);
+            ctx.lineTo(cTopX + cTopW, py);
+            ctx.lineTo(px + pw, py + ph);
+            ctx.lineTo(px, py + ph);
+            ctx.closePath();
+        }
+        chutePath();
+        ctx.fillStyle = '#a86a24';
+        ctx.fill();
+        // 明暗带
+        ctx.save(); chutePath(); ctx.clip();
+        ctx.fillStyle = 'rgba(255, 220, 160, 0.30)';
+        ctx.fillRect(px, py, pw * 0.30, ph);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.20)';
+        ctx.fillRect(px + pw * 0.74, py, pw * 0.26, ph);
+        ctx.restore();
+        chutePath();
         ctx.strokeStyle = '#5a3a10'; ctx.lineWidth = 1.5; ctx.stroke();
         // 十字捆扎带（暗卡其）
         ctx.strokeStyle = '#c9b48a'; ctx.lineWidth = Math.max(1.5, pw * 0.09);
@@ -583,40 +622,72 @@ function drawPart(p, isSelected) {
         // 分离器：深灰扁环 + 黄色警示条纹
         const grad = ctx.createLinearGradient(r.x, 0, r.x + r.w, 0);
         grad.addColorStop(0, '#31383f'); grad.addColorStop(0.4, t.body); grad.addColorStop(1, '#3a424a');
-        roundRect(ctx, r.x, r.y, r.w, r.h, 3);
-        ctx.fillStyle = grad; ctx.fill();
-        ctx.strokeStyle = t.edge; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = t.body;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, Math.max(1, r.h * 0.12));
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        ctx.fillRect(r.x + 1, r.y + r.h - Math.max(1, r.h * 0.12) - 1, r.w - 2, Math.max(1, r.h * 0.12));
+        ctx.strokeStyle = t.edge; ctx.lineWidth = 1.5;
+        ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
         ctx.fillStyle = t.accent;
         const bandH = Math.max(2, r.h * 0.18);
         ctx.fillRect(r.x + 2, r.y + r.h * 0.2, r.w - 4, bandH);
         ctx.fillRect(r.x + 2, r.y + r.h * 0.62, r.w - 4, bandH);
 
-    } else if (p.type === 'engine') {
-        // 发动机：上方圆柱 + 下方喷口
-        const bodyH = r.h * 0.58;
-        const grad = ctx.createLinearGradient(r.x, 0, r.x + r.w, 0);
-        grad.addColorStop(0, '#6f7b89'); grad.addColorStop(0.4, t.body); grad.addColorStop(1, '#616c78');
-        roundRect(ctx, r.x, r.y, r.w, bodyH, 3);
-        ctx.fillStyle = grad; ctx.fill();
-        ctx.strokeStyle = t.edge; ctx.lineWidth = 1.5; ctx.stroke();
-        // 喷口（梯形）
-        ctx.beginPath();
-        ctx.moveTo(r.x + r.w * 0.22, r.y + bodyH);
-        ctx.lineTo(r.x + r.w * 0.78, r.y + bodyH);
-        ctx.lineTo(r.x + r.w * 0.92, r.y + r.h);
-        ctx.lineTo(r.x + r.w * 0.08, r.y + r.h);
-        ctx.closePath();
-        ctx.fillStyle = '#4e5863'; ctx.fill();
-        ctx.strokeStyle = t.edge; ctx.lineWidth = 1.5; ctx.stroke();
-        // 喷口内壁
-        ctx.beginPath();
-        ctx.moveTo(r.x + r.w * 0.32, r.y + bodyH + 2);
-        ctx.lineTo(r.x + r.w * 0.68, r.y + bodyH + 2);
-        ctx.lineTo(r.x + r.w * 0.78, r.y + r.h - 1);
-        ctx.lineTo(r.x + r.w * 0.22, r.y + r.h - 1);
-        ctx.closePath();
-        ctx.fillStyle = '#2b323a'; ctx.fill();
-    }
+        } else if (p.type === 'engine') {
+            // 扁长方形机匣 + 梯形喷管
+            const bodyH = r.h * 0.30;
+            const nozTopW = r.w * 0.64;
+            const nozBotW = r.w * 0.98;
+            const nozTopX = r.x + (r.w - nozTopW) / 2;
+            const nozBotX = r.x + (r.w - nozBotW) / 2;
+
+            // 1) 扁长方形
+            ctx.fillStyle = t.body;
+            ctx.fillRect(r.x, r.y, r.w, bodyH);
+            const hiW2 = Math.max(2, r.w * 0.10);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+            ctx.fillRect(r.x + 1, r.y + 1, hiW2, bodyH - 2);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+            ctx.fillRect(r.x + r.w - hiW2 - 1, r.y + 1, hiW2, bodyH - 2);
+            ctx.strokeStyle = t.edge; ctx.lineWidth = 1.5;
+            ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, bodyH - 1.5);
+
+            // 2) 梯形喷管
+            ctx.beginPath();
+            ctx.moveTo(nozTopX, r.y + bodyH);
+            ctx.lineTo(nozTopX + nozTopW, r.y + bodyH);
+            ctx.lineTo(nozBotX + nozBotW, r.y + r.h);
+            ctx.lineTo(nozBotX, r.y + r.h);
+            ctx.closePath();
+            ctx.fillStyle = '#4e5863';
+            ctx.fill();
+            ctx.strokeStyle = t.edge; ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            // 3) 内部燃烧室
+            const inTopW = nozTopW * 0.62;
+            const inBotW = nozBotW * 0.64;
+            const inTopX = nozTopX + (nozTopW - inTopW) / 2;
+            const inBotX = nozBotX + (nozBotW - inBotW) / 2;
+            ctx.beginPath();
+            ctx.moveTo(inTopX, r.y + bodyH + 2);
+            ctx.lineTo(inTopX + inTopW, r.y + bodyH + 2);
+            ctx.lineTo(inBotX + inBotW, r.y + r.h - 1.5);
+            ctx.lineTo(inBotX, r.y + r.h - 1.5);
+            ctx.closePath();
+            ctx.fillStyle = '#2b323a';
+            ctx.fill();
+
+            // 4) 喷口底缘亮线
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(inBotX + 1, r.y + r.h - 2);
+            ctx.lineTo(inBotX + inBotW - 1, r.y + r.h - 2);
+            ctx.stroke();
+        }
 
     // 选中高亮：框要贴合「实际画出来的贴图」，不是贴合格子。
     // 降落伞只画了格子的 43%，所以它的框也要缩到 43%，

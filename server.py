@@ -243,6 +243,48 @@ class GameHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    # ==================== MIME 兜底 ====================
+    # Python 3.8 的 SimpleHTTPRequestHandler.extensions_map 里有些扩展名
+    # （尤其 .png / .jpg / .mp3 在不同 Windows 环境里注册情况不一样）
+    # 可能缺失，缺了就走到 extensions_map[''] 抛 KeyError，整个请求线程崩掉，
+    # 表现是「图片/音频全 404，控制台一堆 ConnectionReset」。
+    #
+    # 这里显式补全常见类型，并保证 '' 有兜底值。
+    extensions_map = dict(
+        http.server.SimpleHTTPRequestHandler.extensions_map,
+        **{
+            '':            'application/octet-stream',
+            '.html':       'text/html; charset=utf-8',
+            '.htm':        'text/html; charset=utf-8',
+            '.css':        'text/css; charset=utf-8',
+            '.js':         'application/javascript; charset=utf-8',
+            '.mjs':        'application/javascript; charset=utf-8',
+            '.json':       'application/json; charset=utf-8',
+            '.txt':        'text/plain; charset=utf-8',
+            '.md':         'text/plain; charset=utf-8',
+            '.png':        'image/png',
+            '.jpg':        'image/jpeg',
+            '.jpeg':       'image/jpeg',
+            '.gif':        'image/gif',
+            '.webp':       'image/webp',
+            '.svg':        'image/svg+xml',
+            '.ico':        'image/x-icon',
+            '.mp3':        'audio/mpeg',
+            '.ogg':        'audio/ogg',
+            '.wav':        'audio/wav',
+            '.m4a':        'audio/mp4',
+            '.mp4':        'video/mp4',
+            '.webm':       'video/webm',
+            '.woff':       'font/woff',
+            '.woff2':      'font/woff2',
+            '.ttf':        'font/ttf',
+            '.otf':        'font/otf',
+            '.wasm':       'application/wasm',
+            '.zip':        'application/zip',
+            '.bin':        'application/octet-stream',
+        }
+    )
+
     def end_headers(self):
         # 网页文件也一律不许缓存：改完代码，刷新一下就能看到新版，
         # 不用按 Ctrl+F5 去清缓存（以前静态文件没设 Cache-Control，

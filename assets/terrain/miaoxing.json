@@ -1,0 +1,42 @@
+{
+  "name": "喵星",
+  "nameEn": "Miaoxing",
+  "seed": 20261108,
+  "width": 512,
+  "height": 256,
+  "projection": "equirectangular",
+  "heightMap": "miaoxing_height.png",
+  "biomeMap": "miaoxing_biomes.png",
+  "albedo": "../textures/miaoxing_albedo.png",
+  "heightRange": [
+    -1.0,
+    1.0
+  ],
+  "seaLevel": 0.02,
+  "landFraction": 0.4201,
+  "biomes": {
+    "ocean_abyss": 0,
+    "ocean_deep": 1,
+    "ocean": 2,
+    "shelf": 3,
+    "shore": 4,
+    "grass": 5,
+    "forest": 6,
+    "highland": 7,
+    "desert": 8,
+    "rock": 9,
+    "mountain": 10,
+    "snow": 11,
+    "ice": 12
+  },
+  "generator": {
+    "noise": "perlin3",
+    "domainWarp": 0.4,
+    "octaves": [
+      5,
+      6,
+      4
+    ],
+    "version": 1
+  }
+}

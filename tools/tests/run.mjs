@@ -710,15 +710,15 @@ test('[多船] 带伤分离：血量从主船表切过去，不再满血复活',
     t.vessels.splice(1);      // 多船时代 setShipDef 不清世界：测试要自己清场上残骸
     t.resetInterp();
     t.mainView._impactCooldown = 0;
-    t.applyImpact(400);                       // 全船掉血（<700 不会当场炸）
+    t.applyImpact(100);                       // 全船掉血但不炸（削弱后 400 会直接炸掉零件）
     t.destroyed.add('m1');
     t.invalidateShipCache();
     t.checkSeparation();
     assert(t.vessels.length === 2, '应分成两截');
     const born = t.vessels[1];                // 发动机那截
     const engine = born.def.parts.find(p => p.type === 'engine');
-    assert(born.hp[engine.id] < 110,
-           `发动机血量应带伤（<110）, got ${born.hp[engine.id].toFixed(1)}（旧实现满血 120）`);
+    assert(born.hp[engine.id] < 54 * 0.95,
+           `发动机血量应带伤（<${(54*0.95).toFixed(0)}）, got ${born.hp[engine.id].toFixed(1)}（满血 54）`);
     resetToGround();
 });
 

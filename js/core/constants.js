@@ -78,9 +78,15 @@ export const LANDING_SPEED = 180;    // 扎向地面的速度小于它就稳稳�
 // ==================== 撞击损毁 ====================
 // 撞得太狠，部件会被震坏、炸掉，同时吃掉一部分速度。
 // 每个部件的耐久不同：燃料箱厚实，控制舱脆一些。
-export const DAMAGE_SPEED = 120;     // 超过这个撞击速度才开始受损
+export const DAMAGE_SPEED = 45;      // 超过这个撞击速度就开始受损（约 10 米自由落体的速度）
 export const DESTROY_SPEED = 700;    // px/s，撞得这么快才当场解体（原来 420 太低，正常降落都可能触发）
-export const PART_HP = { capsule: 90, tank: 130, engine: 120, chute: 60, decoupler: 50 };
+// 零件耐久：整体削弱到原来的 45% 左右
+//   capsule   90 -> 42   控制舱有结构加固
+//   tank     130 -> 58   燃料箱是薄壁容器，相对脆弱
+//   engine   120 -> 54   发动机本体结实，但喷管怕摔
+//   chute     60 -> 26   伞布最脆
+//   decoupler 50 -> 22   分离器是薄环
+export const PART_HP = { capsule: 42, tank: 58, engine: 54, chute: 26, decoupler: 22 };
 
 
 // ==================== 再入热损毁 ====================
