@@ -12,7 +12,9 @@ import {
 import { fmtDistance, fmtSpeed } from './core/format.js';
 import { planet, GRAVITY_MU, gravityAt, atmosphereDensity, atmoThickness } from './world/planet.js';
 import { loadTerrain, isTerrainReady, heightAtAngle, biomeAtAngle,
-         BIOME_NAME, isWater, getTerrainMeta } from './world/terrain.js';
+         BIOME_NAME, isWater, getTerrainMeta,
+         bindPlanet, terrainHeightAtWorld, groundRadiusAtWorld,
+         describeTerrainAt } from './world/terrain.js';
 import { predictPath, predictPathOrigin } from './physics/prediction.js';
 import { camera } from './render/camera.js';
 import { skyTint, starVisibility, skyAmount, atmoView, makeStarLayer, STAR_COLORS } from './render/sky.js';
@@ -519,6 +521,12 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 const d = Math.sqrt(dx * dx + dy * dy);
                 if (d < bestD) { bestD = d; best = { local: p, world: w, dist: d }; }
             }
+            if (best) {
+                // 【地形碰撞】把「该方向上的地表半径」附在结果上
+                // 调用方用 hit.ground 判断有没有撞地，而不是 hit.dist < planet.radius
+                best.ground = groundRadiusAtWorld(best.world.x, best.world.y);
+                best.intoGround = best.dist - best.ground;   // <0 表示已经陷进地里
+            }
             return best;
         }
 
@@ -528,9 +536,10 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 停在地上却显示「高度 1.26 km」，看着像浮在半空 / 碰撞失效。
         function surfaceAltitudePx() {
             const hit = lowestCollisionPoint(rocket.angle);
-            if (hit && hit.dist > 0) return hit.dist - planet.radius;
+            if (hit && hit.dist > 0) return hit.dist - hit.ground;
             const r = Math.hypot(rocket.x - planet.x, rocket.y - planet.y) || 1;
-            return r - planet.radius;
+            // 没有碰撞点时，用飞船原点方向的坡度
+            return r - groundRadiusAtWorld(rocket.x, rocket.y);
         }
 
         // 把飞船放到「碰撞箱最深点正好贴在地表」的位置。
@@ -538,8 +547,16 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 最深的碰撞点可能在原点下方（取决于你拼的船形）。
         // 找一个「适合当发射场」的角度：地形必须是陆地，且不要高山
         // 地形没加载好时退回默认角度（正上方）
+        //
+        // 【缓存】这个结果只和地形数据有关，算一次就够了。
+        // 不缓存的话，每次 placeOnSurface（包括测试里的 resetToGround）
+        // 都要扫 60 个角度，帧时间会被拖长，影响按帧数推演的回归测试。
+        let _launchAngleCache = null;
+
         function findLaunchAngle() {
+            if (_launchAngleCache !== null) return _launchAngleCache;
             if (typeof isTerrainReady !== 'function' || !isTerrainReady()) return 0;
+
             // 在 0..360 里找一个平坦的陆地
             let best = 0, bestScore = -Infinity;
             for (let deg = 0; deg < 360; deg += 6) {
@@ -551,6 +568,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 const score = -Math.abs(h - 0.06);
                 if (score > bestScore) { bestScore = score; best = deg; }
             }
+            _launchAngleCache = best;
             return best;
         }
 
@@ -574,7 +592,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             for (let i = 0; i < 8; i++) {
                 const hit = lowestCollisionPoint(rocket.angle);
                 if (!hit || hit.dist <= 0) break;
-                const push = hit.dist - planet.radius;
+                const push = hit.dist - hit.ground;
                 if (Math.abs(push) < 0.01) break;
                 const ux = (hit.world.x - planet.x) / hit.dist;
                 const uy = (hit.world.y - planet.y) / hit.dist;
@@ -1865,8 +1883,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
 
                 // 撞地：和主船一样的处理 —— 推出地面、分解速度、算撞击损伤
                 const hit = lowestCollisionPointFor(v, v.angle);
-                if (hit && hit.dist > 0 && hit.dist < planet.radius) {
-                    const push = planet.radius - hit.dist;
+                if (hit && hit.dist > 0 && hit.dist < hit.ground) {
+                    const push = hit.ground - hit.dist;
                     const ux = (hit.world.x - planet.x) / hit.dist;
                     const uy = (hit.world.y - planet.y) / hit.dist;
                     v.x += ux * push;
@@ -2241,7 +2259,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 chutes.forEach(p => { chuteStates[p.id] = 'open'; });
                 toastQueue.push({
                     title: '降 落 伞 展 开',
-                    name: '高度 ' + fmtDistance(Math.hypot(rocket.x - planet.x, rocket.y - planet.y) - planet.radius),
+                    name: '高度 ' + fmtDistance(surfaceAltitudePx() * M_PER_PX),
                     desc: '再按 P 可以切断',
                 });
                 unlock('chute_open');
@@ -2447,15 +2465,15 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                     rocket.x += rocket.vx * sdt;
                     rocket.y += rocket.vy * sdt;
                     const h2 = lowestCollisionPoint(rocket.angle);
-                    if (h2 && h2.dist > 0 && h2.dist < planet.radius) break;
+                    if (h2 && h2.dist > 0 && h2.dist < h2.ground) break;
                 }
             }
 
             const hit = lowestCollisionPoint(rocket.angle);
 
-            if (hit && hit.dist > 0 && hit.dist < planet.radius) {
+            if (hit && hit.dist > 0 && hit.dist < hit.ground) {
                 // 1) 把船整体推回去，让那个碰撞点正好贴在地表
-                const push = planet.radius - hit.dist;
+                const push = hit.ground - hit.dist;
                 const ux = (hit.world.x - planet.x) / hit.dist;   // 从球心指向那个点
                 const uy = (hit.world.y - planet.y) / hit.dist;
                 rocket.x += ux * push;
@@ -3720,11 +3738,29 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         }
 
         // 游戏主循环启动 + 和服务器建立协同
+        // 把星球参数告诉地形模块（它需要知道球心在哪、基础半径多大）
+        bindPlanet(planet.x, planet.y, planet.radius);
+
         // 加载地形资源（不阻塞启动，失败也能玩）
         loadTerrain().then(function (ok) {
-            if (ok) {
-                const meta = getTerrainMeta();
-                console.log('[地形] ' + meta.name + ' 就绪');
+            if (!ok) return;
+            const meta = getTerrainMeta();
+            console.log('[地形] ' + meta.name + ' 就绪，陆地 ' +
+                        (meta.landFraction * 100).toFixed(0) + '%');
+
+            // 【重要】地形是异步加载的，第一次 placeOnSurface() 时地形还没到，
+            // 飞船被放在「默认角度」，那个位置可能在海面以下（HUD 显示负高度）。
+            // 地形一到就必须重新摆一次。
+            //
+            // 注意：观战端也要摆 —— 它只是不跑物理，位置照样要正确。
+            try {
+                _launchAngleCache = null;      // 地形刚到，清缓存重新探测
+                placeOnSurface();
+                console.log('[地形] 飞船已重新摆到陆地发射场，角度 ' +
+                            Math.round(rocket.angle) + '° 高度 ' +
+                            fmtDistance(surfaceAltitudePx() * M_PER_PX));
+            } catch (e) {
+                console.warn('[地形] 重新摆位失败:', e);
             }
         });
 
@@ -4006,6 +4042,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 模块级 let 变量（shipDef/destroyed/vessels...）会被 setShipDef/splitVessel
         // 重新绑定，所以一律用 getter 取最新值，不能导出快照。
         export const __test = {
+            surfaceAltitudePx,   // 测试用：离地高度（考虑地形起伏）
             get rocket() { return rocket; },
             get planet() { return planet; },
             get camera() { return camera; },

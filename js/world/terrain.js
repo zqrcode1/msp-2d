@@ -222,48 +222,83 @@ export function isTerrainFailed() { return terrain.failed; }
 export function getTerrainMeta() { return terrain.meta; }
 export function getSeaLevel() { return terrain.seaLevel; }
 
-// ==================== 局部地形（贴地视角用）====================
-// 问题：星球半径 250 万像素，贴地时（zoom=1）屏幕上只看到几像素宽的
-//       一块地皮，256x256 的全球高度场在那里基本是常数，看不出任何起伏。
+// ==================== 地形碰撞 ====================
 //
-// 解法：叠一层「局部噪声」——按世界坐标做高频采样，
-//       在贴地尺度上产生几十米级的丘陵起伏。
-//       远离地面时这层噪声视觉上消失（因为被宏观地形盖住）。
+// 【核心概念】地面不是一个完美圆，而是在圆的基础上叠了一层地形。
+//
+// 对飞船来说，唯一重要的是「脚底下那块地有多高」。
+// 所以提供 groundRadiusAtWorld(worldX, worldY)：
+//   传入世界坐标，返回该方向上的「地表半径」
+//   飞船碰撞点的「离地距离」= 该点到球心距离 - 地表半径
+//
+// 地形高度由两层叠加：
+//   1. 宏观（高度场，512x256，全球尺度）±25 km
+//   2. 中观（低频正弦，几公里尺度）   ±800 m
+//
+// 【为什么不加微观层】
+// 试过叠一层高频率噪声（几十米起伏），后果是：
+//   飞船推出地面 1 px -> 高频噪声跳变几 px -> 地形变高 -> 再推出 -> 抖动死循环
+// 量级上也不合理：2500 km 半径的星球上，1 px = 1 m 的碎石对碰撞没有意义。
+
+const MACRO_AMPLITUDE_PX = 25000;   // 宏观：山脉/海沟
+const MESO_AMPLITUDE_PX = 800;      // 中观：丘陵
 
 /**
- * 局部地形高度（世界坐标 -> 额外起伏，单位：像素）
- * @param {number} wx 世界 x
- * @param {number} wy 世界 y
- * @returns {number} 起伏量，正负几十像素
+ * 给定世界坐标，返回该方向上的地形高度（相对平均半径，单位像素，正=高）
  */
-export function localBump(wx, wy) {
-    // 三个不同频率的正弦叠加，做成自然的不规则起伏
-    // 频率单位：1/像素。40px 一个周期 = 40 米级的丘陵
-    const a = Math.sin(wx * 0.018 + wy * 0.011) * 0.55;
-    const b = Math.sin(wx * 0.047 - wy * 0.031 + 1.7) * 0.30;
-    const c = Math.sin(wx * 0.11 + wy * 0.09 + 4.2) * 0.15;
-    // 加起来 -1..1，乘上振幅
-    return (a + b + c) * 14;
+export function terrainHeightAtWorld(wx, wy) {
+    const dx = wx - planetX;
+    const dy = wy - planetY;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 1e-6) return 0;
+
+    // 1. 宏观：查高度场
+    let macro = 0;
+    if (terrain.ready) {
+        const ang = Math.atan2(dx, -dy);
+        let u = ang / (Math.PI * 2) + 0.5;
+        u = u - Math.floor(u);
+        const h = heightAtUV(u, 0.5);
+        macro = (h - terrain.seaLevel) * MACRO_AMPLITUDE_PX;
+    }
+
+    // 2. 中观：输入用**角度**而不是世界坐标
+    //    角度只在绕星球移动时才变，飞船原地推挤几像素不会让地形跳变
+    const arcDeg = Math.atan2(dx, -dy) * 180 / Math.PI;
+    const meso =
+        Math.sin(arcDeg * 0.0031 + 1.3) * 0.55 +
+        Math.sin(arcDeg * 0.0087 + 4.1) * 0.30 +
+        Math.sin(arcDeg * 0.0233 + 2.7) * 0.15;
+
+    return macro + meso * MESO_AMPLITUDE_PX;
 }
 
 /**
- * 局部地形对飞行的影响：给一个「地面高度偏移」
- * 目前只用于渲染起伏，不影响物理碰撞（避免引入回归）
+ * 给定世界坐标，返回该方向上的地表半径。
+ * 碰撞判定用这个，而不是 planet.radius。
  */
-export function localGroundOffset(wx, wy) {
-    return localBump(wx, wy);
+export function groundRadiusAtWorld(wx, wy) {
+    return baseRadius + terrainHeightAtWorld(wx, wy);
 }
 
-// ==================== 地形问询（给 UI 用）====================
+// 这两个由 main.js 在初始化时注入（避免模块循环依赖）
+let planetX = 0;
+let planetY = 0;
+let baseRadius = 2500000;
 
-/**
- * 返回当前角度下的地形描述，给 HUD 显示
- */
+export function bindPlanet(cx, cy, r) {
+    planetX = cx;
+    planetY = cy;
+    baseRadius = r;
+}
+
+
 export function describeTerrainAt(angleDeg) {
-    if (!isTerrainReady()) return '地形加载中';
-    const biome = biomeAtAngle(angleDeg, 0);
-    const h = heightAtAngle(angleDeg, 0);
+    if (!terrain.ready) return '地形加载中';
+    const u = ((angleDeg / 360) % 1 + 1) % 1;
+    const biome = biomeAtUV(u, 0.5);
+    const h = heightAtUV(u, 0.5);
     const name = BIOME_NAME[biome] || '未知';
-    const elev = Math.round((h - getSeaLevel()) * 1000);
-    return name + (elev > 0 ? ' +' + elev + ' m' : ' ' + elev + ' m');
+    const elevKm = ((h - terrain.seaLevel) * MACRO_AMPLITUDE_PX) / 1000;
+    return name + ' ' + (elevKm >= 0 ? '+' : '') + elevKm.toFixed(1) + ' km';
 }
