@@ -264,11 +264,20 @@ export function terrainHeightAtWorld(wx, wy) {
 
     // 2. 中观：输入用**角度**而不是世界坐标
     //    角度只在绕星球移动时才变，飞船原地推挤几像素不会让地形跳变
+    //
+    // 【频率怎么算的】
+    // 星球半径 250 万 px，走 1 px 对应 1/2500000 弧度 = 0.0000229 度。
+    // 想做出波长 W 像素的丘陵，频率 f = 1 / (W / 2500000 * 180/π)。
+    //   波长  50 km (50000 px) -> f = 0.87   （大丘陵）
+    //   波长  10 km (10000 px) -> f = 4.36   （中丘陵）
+    //   波长   3 km ( 3000 px) -> f = 14.53  （小丘/坡）
+    // 之前写 0.0031 是错的 —— 那对应波长 14000 km，比星球直径还大，
+    // 所以走多远高度都不变，看起来「完全没有地形」。
     const arcDeg = Math.atan2(dx, -dy) * 180 / Math.PI;
     const meso =
-        Math.sin(arcDeg * 0.0031 + 1.3) * 0.55 +
-        Math.sin(arcDeg * 0.0087 + 4.1) * 0.30 +
-        Math.sin(arcDeg * 0.0233 + 2.7) * 0.15;
+        Math.sin(arcDeg * 0.87 + 1.3) * 0.52 +
+        Math.sin(arcDeg * 4.36 + 4.1) * 0.30 +
+        Math.sin(arcDeg * 14.53 + 2.7) * 0.18;
 
     return macro + meso * MESO_AMPLITUDE_PX;
 }
