@@ -11,7 +11,7 @@
 // 关键：整个流程在 server.py 里做，浏览器只负责发指令。
 // 因为浏览器没有权限写本地磁盘，必须借服务端的力。
 
-const UPDATE_FEED = 'https://zhaoqianrun.github.io/msp-2d/version.json';
+const UPDATE_FEED = 'https://zqrcode1.github.io/msp-2d/version.json';
 
 // 当前版本。发版时改这里（和 docs/version.json 保持一致）
 export const GAME_VERSION = '1.0.0';

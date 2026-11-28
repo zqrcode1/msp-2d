@@ -124,7 +124,7 @@ MSP-2D —— Meows Space Project 2D
 
    NotNormal
    B站：https://space.bilibili.com/258037329
-   源码：https://github.com/zhaoqianrun/msp-2d
+   源码：https://github.com/zqrcode1/msp-2d
 '@
 [System.IO.File]::WriteAllText((Join-Path $tmpDir "README.txt"),
     $readme, (New-Object System.Text.UTF8Encoding($true)))

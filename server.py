@@ -22,7 +22,7 @@ SAVE_PATH = os.path.join(BASE_DIR, "savegame.json")
 
 # 自动更新的默认下载源（官网的 msp2d.zip）
 # 前端一般会自己传 zip 地址过来，这里是兜底用的
-DEFAULT_UPDATE_ZIP = "https://zhaoqianrun.github.io/msp-2d/msp2d.zip"
+DEFAULT_UPDATE_ZIP = "https://zqrcode1.github.io/msp-2d/msp2d.zip"
 SHIP_PATH = os.path.join(BASE_DIR, "ship.json")   # 造船厂造的飞船
 
 # ==================== 多端协同（服主分配操控 / 观战）====================

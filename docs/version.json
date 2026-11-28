@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "released": "2026-11-08",
-  "zip": "https://zhaoqianrun.github.io/msp-2d/msp2d.zip",
+  "zip": "https://zqrcode1.github.io/msp-2d/msp2d.zip",
   "notes": "正式版。启动自动检查更新、成就随存档走、降落伞、多级分离、暂停菜单。",
   "minSupported": "0.0.0"
 }
