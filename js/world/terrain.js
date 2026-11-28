@@ -240,8 +240,8 @@ export function getSeaLevel() { return terrain.seaLevel; }
 //   飞船推出地面 1 px -> 高频噪声跳变几 px -> 地形变高 -> 再推出 -> 抖动死循环
 // 量级上也不合理：2500 km 半径的星球上，1 px = 1 m 的碎石对碰撞没有意义。
 
-const MACRO_AMPLITUDE_PX = 25000;   // 宏观：山脉/海沟
-const MESO_AMPLITUDE_PX = 800;      // 中观：丘陵
+export const MACRO_AMPLITUDE_PX = 25000;   // 宏观：山脉/海沟
+export const MESO_AMPLITUDE_PX = 800;      // 中观：丘陵
 
 /**
  * 给定世界坐标，返回该方向上的地形高度（相对平均半径，单位像素，正=高）

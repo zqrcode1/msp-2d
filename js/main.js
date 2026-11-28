@@ -5,7 +5,7 @@ import {
     FIXED_DT, TIME_SCALES, ROTATE_SPEED, THROTTLE_RATE, THROTTLE_FINE_RATE,
     ZOOM_RATE_PER_SEC, FUEL_BURN_SECONDS, FUEL_FILL_RATE,
     M_PER_PX, PHYS_M_PER_PX, DIST_M_PER_PX, PLANET_RADIUS_KM, PLANET_RADIUS_M,
-    ATMO_TOP_KM, ATMO_TOP_M, ATMO_RATIO, ATMO_SCALE_HEIGHT_KM, ATMO_SCALE_HEIGHT, ATMO_FADE_KM,
+    ATMO_TOP_KM, ATMO_TOP_M, ATMO_RATIO, ATMO_SCALE_HEIGHT_KM, ATMO_FADE_KM,
     SURFACE_GRAVITY_MS2, G0_PX, LANDING_SPEED, DAMAGE_SPEED, DESTROY_SPEED, PART_HP,
     HEAT_LIMIT, HEAT_COOL_RATE, AMBIENT_TEMP, DRAG_COEF, REENTRY_SPEED, GROUND_FRICTION,
 } from './core/constants.js';
@@ -18,6 +18,8 @@ import { loadTerrain, isTerrainReady, heightAtAngle, biomeAtAngle,
 import { predictPath, predictPathOrigin } from './physics/prediction.js';
 import { camera } from './render/camera.js';
 import { skyTint, starVisibility, skyAmount, atmoView, makeStarLayer, STAR_COLORS } from './render/sky.js';
+import { drawPlanetBody, drawAtmosphereHalo, tracePlanetGround } from './render/planet.js';
+import { drawShipPart, chuteAnchor } from './render/shipParts.js';
 import { unlock, settleMission, updateAchievementToast, toggleAchievementPanel,
          resetToasts, toastQueue, achieved, achievements,
     exportAchievements, importAchievements } from './ui/achievements.js';
@@ -1977,6 +1979,14 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 const d = Math.sqrt(dx * dx + dy * dy);
                 if (d < bestD) { bestD = d; best = { local: p, world: { x: wx, y: wy }, dist: d }; }
             }
+            if (best) {
+                // 【地形碰撞】必须和主船的 lowestCollisionPoint 同一套口径：
+                // 把「该方向上的地表半径」附在结果上，调用方用 hit.ground 判撞地。
+                // 缺这两行的旧版让 hit.ground === undefined，`hit.dist < hit.ground`
+                // 恒为 false —— 残骸/多船的撞地分支整体成了死代码，残骸直接穿进星球。
+                best.ground = groundRadiusAtWorld(best.world.x, best.world.y);
+                best.intoGround = best.dist - best.ground;   // <0 表示已经陷进地里
+            }
             return best;
         }
 
@@ -2786,526 +2796,6 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             c.restore();
         }
 
-        // 零件轮廓：直角矩形（去掉了所有圆角 —— 圆角在像素风的太空游戏里很违和）
-        // 名字保留 shipRoundRect 是为了不改几十个调用点
-        function shipRoundRect(c, x, y, w, h, r) {
-            c.beginPath();
-            c.rect(x, y, w, h);
-        }
-
-        // 真正的直角矩形（语义清晰版，新代码用这个）
-        function shipRect(c, x, y, w, h) {
-            c.beginPath();
-            c.rect(x, y, w, h);
-        }
-
-        // 切角矩形：左上 / 右下各切一个 45° 小角，比纯矩形有机械感
-        //   控舱、发动机这类「硬边」部件用这个
-        function shipBeveledRect(c, x, y, w, h, bevel) {
-            const b = Math.min(bevel, w * 0.3, h * 0.3);
-            c.beginPath();
-            c.moveTo(x + b, y);
-            c.lineTo(x + w, y);
-            c.lineTo(x + w, y + h - b);
-            c.lineTo(x + w - b, y + h);
-            c.lineTo(x, y + h);
-            c.lineTo(x, y + b);
-            c.closePath();
-        }
-
-        // ==================== 指令舱（Spaceflight Simulator 风格）====================
-        // 顶部对接环 → 银白锥形舱体 → 侧面舷窗 → 底部黑色隔热盾。全部矢量绘制。
-        // ==================== 喵星地表绘制（球面贴图采样）====================
-        // 用程序生成的等距柱状贴图（assets/textures/miaoxing_albedo.png）
-        // 按球面坐标采样，渲染出有体积感的星球。
-        //
-        // 为什么用贴图而不是直接画多边形：
-        //   · 多边形放大后边缘是硬折线，像色块拼贴
-        //   · 贴图的海岸线是连续的，任意缩放都不失真
-        //   · 换个星球只要换张贴图，不用改绘制代码
-
-        const MIAOXING_TEX_URL = 'assets/textures/miaoxing_albedo.png';
-
-        const _miaoxingTex = {
-            img: null,
-            ready: false,
-            failed: false,
-            loading: false,
-            cache: null,        // { size, rot, canvas }
-        };
-
-        function loadMiaoxingTexture() {
-            if (_miaoxingTex.loading || _miaoxingTex.ready || _miaoxingTex.failed) return;
-
-            // 无头环境（node 测试）没有 Image / document，直接标记失败
-            if (typeof Image === 'undefined' || typeof document === 'undefined') {
-                _miaoxingTex.failed = true;
-                return;
-            }
-
-            _miaoxingTex.loading = true;
-            const img = new Image();
-            img.onload = function () {
-                _miaoxingTex.img = img;
-                _miaoxingTex.ready = true;
-                _miaoxingTex.loading = false;
-                _miaoxingTex.cache = null;
-                console.log('[喵星] 贴图已加载 ' + img.width + 'x' + img.height);
-            };
-            img.onerror = function () {
-                _miaoxingTex.failed = true;
-                _miaoxingTex.loading = false;
-                console.warn('[喵星] 贴图加载失败，退回纯色底');
-            };
-            img.src = MIAOXING_TEX_URL;
-        }
-        loadMiaoxingTexture();
-
-        // 把贴图按球面投影烘成一张正方形离屏图
-        function _bakeMiaoxingDisc(sizePx, rotRad) {
-            if (typeof document === 'undefined' || !_miaoxingTex.img) return null;
-
-            const img = _miaoxingTex.img;
-            const sw = img.width, sh = img.height;
-
-            // 先把源图画到离屏 canvas，拿到像素数据
-            const srcCv = document.createElement('canvas');
-            srcCv.width = sw;
-            srcCv.height = sh;
-            const sc = srcCv.getContext('2d');
-            sc.drawImage(img, 0, 0);
-            const sd = sc.getImageData(0, 0, sw, sh).data;
-
-            const cv = document.createElement('canvas');
-            cv.width = sizePx;
-            cv.height = sizePx;
-            const c2 = cv.getContext('2d');
-            const out = c2.createImageData(sizePx, sizePx);
-            const od = out.data;
-
-            const half = sizePx / 2;
-            const R = half;
-            const cosR = Math.cos(rotRad), sinR = Math.sin(rotRad);
-
-            for (let py = 0; py < sizePx; py++) {
-                const dy = (py + 0.5 - half) / R;
-                for (let px2 = 0; px2 < sizePx; px2++) {
-                    const dx = (px2 + 0.5 - half) / R;
-                    const d2 = dx * dx + dy * dy;
-                    const oi = (py * sizePx + px2) * 4;
-
-                    if (d2 > 1.0) {
-                        od[oi + 3] = 0;
-                        continue;
-                    }
-
-                    // 正交投影的逆：屏幕 (dx, dy) -> 球面 (x, y, z)
-                    const z = Math.sqrt(Math.max(0, 1.0 - d2));
-                    let sx3 = dx, sy3 = dy, sz3 = z;
-
-                    // 自转：绕 Y 轴旋转，三个分量一起转
-                    if (cosR !== 1 || sinR !== 0) {
-                        const rx = sx3 * cosR + sz3 * sinR;
-                        const rz = -sx3 * sinR + sz3 * cosR;
-                        sx3 = rx;
-                        sz3 = rz;
-                    }
-
-                    // 球面 -> 经纬度 -> UV
-                    const latv = Math.asin(Math.max(-1, Math.min(1, sy3)));
-                    const lonv = Math.atan2(sx3, sz3);
-                    let u = (lonv / (Math.PI * 2)) + 0.5;
-                    let v = 0.5 - latv / Math.PI;
-
-                    u = u - Math.floor(u);
-                    v = Math.max(0, Math.min(1, v));
-
-                    let tx = Math.floor(u * sw);
-                    let ty = Math.floor(v * sh);
-                    if (tx >= sw) tx = sw - 1;
-                    if (ty >= sh) ty = sh - 1;
-                    if (tx < 0) tx = 0;
-                    if (ty < 0) ty = 0;
-
-                    const si = (ty * sw + tx) * 4;
-                    od[oi]     = sd[si];
-                    od[oi + 1] = sd[si + 1];
-                    od[oi + 2] = sd[si + 2];
-                    od[oi + 3] = 255;
-                }
-            }
-
-            c2.putImageData(out, 0, 0);
-            return cv;
-        }
-
-        function drawMiaoxing(c, planet, rotRad) {
-            const R = planet.radius;
-            const cx = planet.x, cy = planet.y;
-
-            if (!_miaoxingTex.ready) {
-                // 贴图还没到：先画个渐变的球，避免纯黑
-                c.beginPath();
-                c.arc(cx, cy, R, 0, Math.PI * 2);
-                c.fillStyle = '#1e3448';
-                c.fill();
-                return;
-            }
-
-            // 烘图尺寸跟着屏幕上的星球直径走
-            const screenR = R * (typeof camera !== 'undefined' ? camera.zoom : 1);
-            let size = Math.ceil(screenR * 2);
-            size = Math.max(64, Math.min(1024, size));
-            size = size & ~1;
-
-            const rot = rotRad || 0;
-            const cache = _miaoxingTex.cache;
-
-            const needRebake = !cache
-                || Math.abs(cache.size - size) > 8
-                || Math.abs(cache.rot - rot) > 0.012;
-
-            let disc;
-            if (needRebake) {
-                disc = _bakeMiaoxingDisc(size, rot);
-                if (!disc) return;
-                _miaoxingTex.cache = { size: size, rot: rot, canvas: disc };
-            } else {
-                disc = cache.canvas;
-            }
-
-            // 贴到星球位置
-            c.save();
-            c.imageSmoothingEnabled = true;
-            c.drawImage(disc, cx - R, cy - R, R * 2, R * 2);
-            c.restore();
-
-            // 边缘暗角：球体体积感
-            const shade = c.createRadialGradient(
-                cx - R * 0.35, cy - R * 0.35, R * 0.28,
-                cx, cy, R
-            );
-            shade.addColorStop(0, 'rgba(0, 0, 0, 0)');
-            shade.addColorStop(0.66, 'rgba(0, 0, 0, 0)');
-            shade.addColorStop(1, 'rgba(0, 0, 0, 0.46)');
-            c.beginPath();
-            c.arc(cx, cy, R, 0, Math.PI * 2);
-            c.fillStyle = shade;
-            c.fill();
-
-            // 地表轮廓
-            c.beginPath();
-            c.arc(cx, cy, R, 0, Math.PI * 2);
-            c.strokeStyle = 'rgba(100, 120, 140, 0.5)';
-            c.lineWidth = Math.max(1, R * 0.0011);
-            c.stroke();
-        }
-
-        function drawCapsule(c, x, y, w, h) {
-            const cx = x + w / 2;
-
-            // 1) 顶部对接环
-            //    宽度 = 舱体顶部的宽度（0.58 w），这样和上面的降落伞底部正好对齐。
-            //    直角矩形，不用圆角。
-            const ringH = h * 0.10, ringW = w * 0.58;
-            shipRect(c, cx - ringW / 2, y, ringW, ringH);
-            c.fillStyle = '#b8c2cd';
-            c.fill();
-            // 左亮右暗
-            c.fillStyle = 'rgba(255, 255, 255, 0.42)';
-            c.fillRect(cx - ringW / 2 + 1, y + 1, Math.max(1.5, ringW * 0.14), ringH - 2);
-            c.fillStyle = 'rgba(0, 0, 0, 0.20)';
-            c.fillRect(cx + ringW / 2 - Math.max(2, ringW * 0.14), y + 1,
-                       Math.max(1.5, ringW * 0.14), ringH - 2);
-            c.strokeStyle = '#5a636d'; c.lineWidth = 1;
-            shipRect(c, cx - ringW / 2 + 0.5, y + 0.5, ringW - 1, ringH - 1);
-            c.stroke();
-
-            // 2) 舱体：上窄下宽的直角梯形
-            //    顶部宽度 = 降落伞底部宽度，保证接得上
-            const bodyTop = y + ringH * 0.75, bodyBot = y + h * 0.80;
-            const topW = w * 0.58, botW = w * 0.98;
-            c.beginPath();
-            c.moveTo(cx - topW / 2, bodyTop);
-            c.lineTo(cx + topW / 2, bodyTop);
-            c.lineTo(cx + botW / 2, bodyBot);
-            c.lineTo(cx - botW / 2, bodyBot);
-            c.closePath();
-            // 舱体：实色，靠左右两条明暗带做出圆柱感（不用渐变）
-            c.fillStyle = '#e2e8ef'; c.fill();
-            c.strokeStyle = '#6f7a86'; c.lineWidth = 1.2; c.stroke();
-
-            c.save(); c.clip();
-            // 左侧亮带 / 右侧暗带：模拟圆柱受光
-            c.fillStyle = 'rgba(255, 255, 255, 0.55)';
-            c.fillRect(cx - botW / 2, bodyTop, botW * 0.16, bodyBot - bodyTop);
-            c.fillStyle = 'rgba(90, 105, 120, 0.22)';
-            c.fillRect(cx + botW / 2 - botW * 0.16, bodyTop, botW * 0.16, bodyBot - bodyTop);
-            c.strokeStyle = 'rgba(120, 132, 146, 0.55)'; c.lineWidth = 1;
-            for (const f of [0.32, 0.68]) {
-                const px = cx - botW / 2 + botW * f;
-                c.beginPath(); c.moveTo(px, bodyTop); c.lineTo(px, bodyBot); c.stroke();
-            }
-            c.fillStyle = 'rgba(255,255,255,0.35)';
-            c.fillRect(cx - botW / 2, bodyBot - h * 0.06, botW, h * 0.025);
-            c.restore();
-
-            // 3) 舷窗：一个深蓝色梯形（不是圆形，和舱体形状呼应）
-            //    位置在舱体上部，形状跟着舱体的斜率走
-            const winTopY = bodyTop + (bodyBot - bodyTop) * 0.18;
-            const winBotY = bodyTop + (bodyBot - bodyTop) * 0.52;
-            // 该高度处舱体的实际左右边界（线性插值）
-            function bodyHalfWAt(f) {
-                return (topW + (botW - topW) * f) / 2;
-            }
-            const fTop = (winTopY - bodyTop) / (bodyBot - bodyTop);
-            const fBot = (winBotY - bodyTop) / (bodyBot - bodyTop);
-            // 舷窗比舱体窄一圈，留出边框
-            const winTopHalf = bodyHalfWAt(fTop) * 0.62;
-            const winBotHalf = bodyHalfWAt(fBot) * 0.62;
-
-            c.beginPath();
-            c.moveTo(cx - winTopHalf, winTopY);
-            c.lineTo(cx + winTopHalf, winTopY);
-            c.lineTo(cx + winBotHalf, winBotY);
-            c.lineTo(cx - winBotHalf, winBotY);
-            c.closePath();
-            // 深蓝色玻璃
-            c.fillStyle = '#16303f';
-            c.fill();
-            c.strokeStyle = '#0d1f2a';
-            c.lineWidth = Math.max(1, w * 0.012);
-            c.stroke();
-
-            // 玻璃上的反光：左上角一道斜的高光
-            c.save();
-            c.clip();
-            c.fillStyle = 'rgba(140, 200, 240, 0.28)';
-            c.beginPath();
-            c.moveTo(cx - winTopHalf, winTopY);
-            c.lineTo(cx - winTopHalf + winTopHalf * 0.9, winTopY);
-            c.lineTo(cx - winBotHalf + winBotHalf * 0.9, winBotY);
-            c.lineTo(cx - winBotHalf, winBotY);
-            c.closePath();
-            c.fill();
-            c.restore();
-
-            // 4) 底部隔热盾
-            c.beginPath();
-            c.moveTo(cx - botW / 2, bodyBot - 1);
-            c.lineTo(cx + botW / 2, bodyBot - 1);
-            c.lineTo(cx + botW * 0.44, y + h);
-            c.lineTo(cx - botW * 0.44, y + h);
-            c.closePath();
-            // 隔热盾：实色深灰（去掉横向渐变）
-            c.fillStyle = '#3d444c'; c.fill();
-            c.strokeStyle = '#1a1d21'; c.lineWidth = 1; c.stroke();
-            c.save(); c.clip();
-            c.strokeStyle = 'rgba(15, 17, 20, 0.8)'; c.lineWidth = 0.9;
-            for (const f of [0.25, 0.5, 0.75]) {
-                const px = cx - botW * 0.44 + botW * 0.88 * f;
-                c.beginPath(); c.moveTo(px, bodyBot); c.lineTo(px, y + h); c.stroke();
-            }
-            c.restore();
-        }
-
-        // 和造船厂里是同一套画法，只是尺寸参数不同
-        // 伞包自动吸附：探测四边/四角的相邻部件，返回吸附方向。
-        // 伞包画得小（格内 55%），若总是居中会在自己的格子里悬空——
-        // 贴向有结构的那一侧/那个角，视觉上才算装在船上。
-        function chuteAnchor(def, part) {
-            const t = PART_TYPES[part.type];
-            const band = (x0, x1, y0, y1) => def.parts.some(q => {
-                if (q.id === part.id) return false;
-                const qt = PART_TYPES[q.type];
-                return x0 < q.x + qt.w && x1 > q.x && y0 < q.y + qt.h && y1 > q.y;
-            });
-            const W = part.x, E = part.x + t.w, S = part.y, N = part.y + t.h;
-            // 注意网格 y 轴向上：S-1..S 是网格下方（屏幕上也是下方），
-            // N..N+1 是网格上方。字段名用 below/above（网格语义），避免与屏幕方向混淆。
-            return {
-                below: band(W - 1, E + 1, S - 1, S),
-                above: band(W - 1, E + 1, N, N + 1),
-                left:  band(W - 1, W, S - 1, N + 1),
-                right: band(E, E + 1, S - 1, N + 1),
-            };
-        }
-
-        function drawShipPart(c, type, t, x, y, w, h, anchor) {
-            if (type === 'capsule') {
-                drawCapsule(c, x, y, w, h);
-
-            } else if (type === 'tank') {
-                // 燃料箱：实色底部 + 左侧一条亮边做体积感（不用渐变）
-                shipRect(c, x, y, w, h);
-                c.fillStyle = t.body;
-                c.fill();
-                // 左缘高光（2px 亮条）
-                const hiW = Math.max(1.5, w * 0.09);
-                c.fillStyle = 'rgba(255, 255, 255, 0.42)';
-                c.fillRect(x + 1, y + 1, hiW, h - 2);
-                // 右缘暗边
-                c.fillStyle = 'rgba(0, 0, 0, 0.18)';
-                c.fillRect(x + w - hiW, y + 1, hiW - 1, h - 2);
-                // 边框
-                c.strokeStyle = t.edge; c.lineWidth = 1;
-                shipRect(c, x + 0.5, y + 0.5, w - 1, h - 1); c.stroke();
-                // 橙色警示带
-                c.fillStyle = t.accent;
-                const bandH = Math.max(2, h * 0.06);
-                c.fillRect(x + 2, y + h * 0.32, w - 4, bandH);
-                c.fillRect(x + 2, y + h * 0.60, w - 4, bandH);
-
-            } else if (type === 'engine') {
-                // 发动机 = 上方扁长方形（机匣） + 下方梯形（喷管）
-                //   ┌──────────┐   扁长方形：高度只有 30%
-                //   └──────────┘
-                //     ╱──────╲     梯形：向上收窄
-                //    ╱        ╲
-                //   └──────────┘
-                const bodyH = h * 0.30;
-                const nozTopW = w * 0.64;
-                const nozBotW = w * 0.98;
-                const nozTopX = x + (w - nozTopW) / 2;
-                const nozBotX = x + (w - nozBotW) / 2;
-
-                // 1) 扁长方形机匣
-                shipRect(c, x, y, w, bodyH);
-                c.fillStyle = t.body;
-                c.fill();
-                c.fillStyle = 'rgba(255, 255, 255, 0.30)';
-                c.fillRect(x + 1, y + 1, Math.max(1.5, w * 0.10), bodyH - 2);
-                c.fillStyle = 'rgba(0, 0, 0, 0.20)';
-                c.fillRect(x + w - Math.max(2, w * 0.10), y + 1, Math.max(1.5, w * 0.10), bodyH - 2);
-                c.strokeStyle = t.edge; c.lineWidth = 1;
-                shipRect(c, x + 0.5, y + 0.5, w - 1, bodyH - 1);
-                c.stroke();
-
-                // 2) 梯形喷管
-                c.beginPath();
-                c.moveTo(nozTopX, y + bodyH);
-                c.lineTo(nozTopX + nozTopW, y + bodyH);
-                c.lineTo(nozBotX + nozBotW, y + h);
-                c.lineTo(nozBotX, y + h);
-                c.closePath();
-                c.fillStyle = '#4e5863';
-                c.fill();
-                c.strokeStyle = t.edge; c.lineWidth = 1;
-                c.stroke();
-
-                // 3) 梯形内部燃烧室（再收窄）
-                const inTopW = nozTopW * 0.62;
-                const inBotW = nozBotW * 0.64;
-                const inTopX = nozTopX + (nozTopW - inTopW) / 2;
-                const inBotX = nozBotX + (nozBotW - inBotW) / 2;
-                c.beginPath();
-                c.moveTo(inTopX, y + bodyH + 1.5);
-                c.lineTo(inTopX + inTopW, y + bodyH + 1.5);
-                c.lineTo(inBotX + inBotW, y + h - 1);
-                c.lineTo(inBotX, y + h - 1);
-                c.closePath();
-                c.fillStyle = '#2b323a';
-                c.fill();
-
-                // 4) 喷口底缘亮线
-                c.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-                c.lineWidth = Math.max(1, h * 0.018);
-                c.beginPath();
-                c.moveTo(inBotX + 1, y + h - 1.5);
-                c.lineTo(inBotX + inBotW - 1, y + h - 1.5);
-                c.stroke();
-            } else if (type === 'chute') {
-                // 包好的降落伞：格内 55% 的暗橙伞包 + 捆扎带
-                // （自动吸附：贴向相邻结构那一侧/那个角，不悬空）
-                // 宽度对齐控制舱顶部（0.58 w），高度保持 0.55
-                const pw = w * 0.58, ph = h * 0.55;
-                const sx = (w - pw) / 2, sy = (h - ph) / 2;
-                const anc = anchor || {};
-                const px = x + sx + (anc.right ? sx : 0) - (anc.left ? sx : 0);
-                // 网格下方 = 屏幕下方：有结构就贴下去
-                const py = y + sy + (anc.below ? sy : 0) - (anc.above ? sy : 0);
-                // 伞包：梯形（上窄下宽），像收拢的伞衣
-                // 底部宽度 = 控制舱顶部宽度（0.58 w），正好接上
-                const topW = pw * 0.52;
-                const topX = px + (pw - topW) / 2;
-
-                c.beginPath();
-                c.moveTo(topX, py);
-                c.lineTo(topX + topW, py);
-                c.lineTo(px + pw, py + ph);
-                c.lineTo(px, py + ph);
-                c.closePath();
-                c.fillStyle = '#a86a24';
-                c.fill();
-
-                // 左右明暗带（裁到梯形内）
-                c.save();
-                c.clip();
-                c.fillStyle = 'rgba(255, 220, 160, 0.30)';
-                c.beginPath();
-                c.moveTo(topX + 1, py);
-                c.lineTo(topX + topW * 0.30, py);
-                c.lineTo(px + pw * 0.32, py + ph);
-                c.lineTo(px + 1, py + ph);
-                c.closePath();
-                c.fill();
-                c.fillStyle = 'rgba(0, 0, 0, 0.22)';
-                c.beginPath();
-                c.moveTo(topX + topW * 0.72, py);
-                c.lineTo(topX + topW - 1, py);
-                c.lineTo(px + pw - 1, py + ph);
-                c.lineTo(px + pw * 0.70, py + ph);
-                c.closePath();
-                c.fill();
-                c.restore();
-
-                // 边框
-                c.beginPath();
-                c.moveTo(topX + 0.5, py + 0.5);
-                c.lineTo(topX + topW - 0.5, py + 0.5);
-                c.lineTo(px + pw - 0.5, py + ph - 0.5);
-                c.lineTo(px + 0.5, py + ph - 0.5);
-                c.closePath();
-                c.strokeStyle = '#5a3a10'; c.lineWidth = 1;
-                c.stroke();
-
-                // 两道横向收紧带
-                c.strokeStyle = 'rgba(201, 180, 138, 0.72)';
-                c.lineWidth = Math.max(1, ph * 0.06);
-                for (const f of [0.40, 0.74]) {
-                    const yl = py + ph * f;
-                    const lx = topX + (px - topX) * f;
-                    const rx = (topX + topW) + ((px + pw) - (topX + topW)) * f;
-                    c.beginPath();
-                    c.moveTo(lx + 1, yl);
-                    c.lineTo(rx - 1, yl);
-                    c.stroke();
-                }
-
-                // 顶部开伞扣
-                c.fillStyle = '#c9b48a';
-                c.fillRect(topX + topW * 0.32, py - Math.max(1.5, ph * 0.06),
-                           topW * 0.36, Math.max(2, ph * 0.09));
-
-            } else if (type === 'decoupler') {
-                // 分离器：深灰扁环 + 黄色警示条纹（按空格切断）
-                // 分离器：实色薄环 + 上下亮暗边
-                shipRect(c, x, y, w, h);
-                c.fillStyle = t.body;
-                c.fill();
-                c.fillStyle = 'rgba(255, 255, 255, 0.16)';
-                c.fillRect(x + 1, y + 1, w - 2, Math.max(1, h * 0.12));
-                c.fillStyle = 'rgba(0, 0, 0, 0.22)';
-                c.fillRect(x + 1, y + h - Math.max(1, h * 0.12) - 1, w - 2, Math.max(1, h * 0.12));
-                c.strokeStyle = t.edge; c.lineWidth = 1;
-                shipRect(c, x + 0.5, y + 0.5, w - 1, h - 1); c.stroke();
-                c.fillStyle = t.accent;
-                const bandH = Math.max(1.5, h * 0.18);
-                c.fillRect(x + 1, y + h * 0.2, w - 2, bandH);
-                c.fillRect(x + 1, y + h * 0.62, w - 2, bandH);
-            }
-        }
-
         // ==== 渲染循环 ====
         function gameLoopInner(now) {
             const frameTime = (now - lastTime) / 1000;
@@ -3390,57 +2880,23 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 ctx.globalAlpha = 1;
             }
 
-            // ---- 世界层 1：星球本体 + 大气（只做 fill）----
-            // 描边全部移到屏幕空间：world 空间里「px/zoom」的线宽在缩小视野时会
-            // 膨胀成几万 px 宽的描边路径（星球描边 2 万 px、预测虚线 2 万 px 还带
-            // dash），渲染成本随 1/zoom 爆炸 —— 就是「某些缩放奇卡」的元凶。
-            ctx.save();
-            ctx.translate(canvasW / 2, canvasH / 2);
-            ctx.scale(camera.zoom, camera.zoom);
-            ctx.translate(-camera.x, -camera.y);
-
-            // ---- 喵星本体：实色地表 + 地形 ----
-            // 旧版是一个纯蓝圆，看不出「这是个星球」。现在画三层：
-            //   1) 基础地表（土黄 / 陶土色，呼应「喵星」这种宜居行星）
-            //   2) 大陆块（暗一点的赭石色，不规则多边形）
-            //   3) 山脉纹路 + 陨石坑（浅色高光 / 深色圆坑）
-            // 全部用 seed 固定的伪随机生成，保证每次刷新地形一样。
-            drawMiaoxing(ctx, planet, (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.00004);
-
-            // ---- 大气层：由内到外指数衰减的渐变光晕 ----
-            // 大气改成指数模型后，视觉上也跟着来：
-            // 用多层渐变模拟 exp(-alt/H)，而不是「一整块蓝色到边界截断」。
-            // 最外面画到 3 倍标高（密度约 5%），看着就是「渐渐消失」。
-            {
-                // 大气层：不再画一大圈蓝雾 —— 只在星球边缘留一层很窄的冷光，
-                // 像真空中看到的地球边缘那样。浓度可以看出来，但不成蓝色调。
-                const h = ATMO_SCALE_HEIGHT;
-                const outer = Math.min(atmoThickness() * 0.5, h * 2.2);
-                const atmoGrad = ctx.createRadialGradient(
-                    planet.x, planet.y, planet.radius,
-                    planet.x, planet.y, planet.radius + outer
-                );
-                for (let i = 0; i <= 6; i++) {
-                    const f = i / 6;
-                    const dens = Math.exp(-(outer * f) / h);
-                    // 透明度上限从 0.40 砍到 0.14，颜色也偏中性灰蓝而不是亮蓝
-                    const alpha = 0.14 * dens;
-                    atmoGrad.addColorStop(f, 'rgba(150, 175, 200, ' + alpha.toFixed(3) + ')');
-                }
-                ctx.beginPath();
-                ctx.arc(planet.x, planet.y, planet.radius + outer, 0, Math.PI * 2);
-                ctx.fillStyle = atmoGrad;
-                ctx.fill();
-            }
-            ctx.restore();   // 世界层 1 结束
+            // ---- 星球 + 大气（屏幕空间，ctx 不带世界变换）----
+            // 本体 = 贴图圆盘裁进地形轮廓；轮廓按碰撞真值 groundRadiusAtWorld
+            // 采样 —— 「看到的地表就是撞到的地表」，船停山顶不再悬空。
+            // 全画在屏幕坐标：世界坐标 250 万 px 会被画布 float32 路径精度
+            // 吃掉（深度缩放下边缘抖动），屏幕坐标恒在几万 px 内。
+            // 描边同理走屏幕空间：world 空间「px/zoom」的线宽在缩小视野时
+            // 会膨胀成几万 px 宽的路径，渲染成本随 1/zoom 爆炸。
+            drawPlanetBody(ctx, planet, camera, canvasW, canvasH,
+                (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.00004);
+            drawAtmosphereHalo(ctx, planet, camera, canvasW, canvasH);
 
             // ---- 屏幕层：描边与预测线（线宽恒定屏幕像素，任意缩放成本恒定）----
             const psx = (planet.x - camera.x) * camera.zoom + canvasW / 2;
             const psy = (planet.y - camera.y) * camera.zoom + canvasH / 2;
             const prs = planet.radius * camera.zoom;
             if (prs > 8 && prs < 40000) {          // 星球边缘太小看不清/大到出屏时都不描
-                ctx.beginPath();
-                ctx.arc(psx, psy, prs, 0, Math.PI * 2);
+                tracePlanetGround(ctx, planet, camera, canvasW, canvasH);
                 ctx.strokeStyle = '#2a5f9a';
                 ctx.lineWidth = 2;
                 ctx.stroke();

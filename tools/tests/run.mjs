@@ -719,6 +719,30 @@ test('[多船] 带伤分离：血量从主船表切过去，不再满血复活',
     resetToGround();
 });
 
+test('[多船] 残骸撞地回归：lowestCollisionPointFor 曾漏挂 hit.ground，残骸穿进星球', () => {
+    // dd33888 只给主船的 lowestCollisionPoint 挂了 ground 字段，残骸版没挂 ——
+    // 调用方 `hit.dist < hit.ground` 对 undefined 恒 false，整段撞地处理是死代码。
+    resetToGround();
+    t.destroyed.add('d2');            // 炸掉中间油箱 → 发动机那截分离成残骸
+    t.invalidateShipCache();
+    t.checkSeparation();
+    assert(t.vessels.length === 2, '应分成两截');
+    const wreck = t.vessels[1];       // 发动机残骸
+    // 抬到地表上方 100px、速度清零，自由落体砸回原地（27 px/s 触地，低于损伤/弹跳阈值）
+    const nx = wreck.x - planet.x, ny = wreck.y - planet.y;
+    const len = Math.hypot(nx, ny);
+    const ux = nx / len, uy = ny / len;
+    wreck.x = planet.x + ux * (len + 100);
+    wreck.y = planet.y + uy * (len + 100);
+    wreck.vx = 0; wreck.vy = 0;
+    env.pumpFrames(900);              // ≈15s：落 100px 只需 ~7.3s，余量看它停不停
+    const d = Math.hypot(wreck.x - planet.x, wreck.y - planet.y);
+    assert(d > len - 150,
+           `残骸应停在地表附近，而不是穿进星球：起点半径 ${len.toFixed(0)}，现在 ${d.toFixed(0)}（穿地 ${(len - d).toFixed(0)}px）`);
+    assert(Math.abs(wreck.vy) < 20, `落地后应基本静止, vy=${wreck.vy.toFixed(1)}`);
+    resetToGround();
+});
+
 test('[多船] 新发射归档：换船不覆盖旧船，两船可切换', () => {
     resetToGround();
     // 当前船（默认船）归档 → 换一艘新船 → 旧船应还在世界里且可接管
@@ -975,6 +999,75 @@ test('地表远景 + 高空满星两条背景链路泵帧均无帧错误', () =>
     assert(window.__lastGameError === undefined || window.__lastGameError === null,
            '高空满星渲染不应抛错: ' + (window.__lastGameError && window.__lastGameError.message));
     resetToGround();
+});
+
+// ============================================================
+
+console.log('\n== 星球轮廓（渲染 = 碰撞真值）==');
+const planetRender = await import('../../js/render/planet.js');
+const terrainMod = await import('../../js/world/terrain.js');
+
+test('visibleArcSpan：屏内整圈 / 恒≤180° / 随距离单调收窄 / 深 zoom 极窄', () => {
+    assert(planetRender.visibleArcSpan(0, 755) === 180, 'dist=0 退化为整圈');
+    assert(planetRender.visibleArcSpan(100, 755) === 180, '星球中心在屏内 → 整圈都可能可见');
+    const deep = planetRender.visibleArcSpan(2500000, 755);
+    assert(deep > 0 && deep < 0.1, '贴地深 zoom 可见弧应极窄，实际 ' + deep + '°');
+    let last = 181;
+    for (let d = 755; d <= 2000000; d *= 1.5) {
+        const s = planetRender.visibleArcSpan(d, 755);
+        assert(s <= 180, '弧段不得超过半圈: ' + s);
+        assert(s <= last, '应随距离单调收窄: ' + d + ' → ' + s);
+        last = s;
+    }
+});
+
+test('silhouetteStepDeg：1px 弧长规则 + 双向钳制', () => {
+    assert(planetRender.silhouetteStepDeg(1, 2500000) === 0.001, '贴地 zoom=1 → 下限 0.001°');
+    assert(planetRender.silhouetteStepDeg(12, 2500000) === 0.001, '最深 zoom=12 → 下限 0.001°');
+    assert(planetRender.silhouetteStepDeg(1e-6, 2500000) === 0.5, '超远 zoom → 上限 0.5°');
+    const mid = planetRender.silhouetteStepDeg(1.2e-4, 2500000);
+    assert(mid > 0.15 && mid < 0.3, '全景 zoom 步长应落在 1px 弧长附近: ' + mid);
+});
+
+test('groundOutlinePoints 全景：整圈采样 / 半径贴碰撞真值 / 同参数逐点一致', () => {
+    const R = planet.radius;
+    const zoom = 1.2e-4;                       // 星球屏半径 ≈300px，完整入画
+    const cam = { x: planet.x, y: planet.y, zoom };
+    const pts = planetRender.groundOutlinePoints(planet, cam, 1280, 800);
+    assert(Array.isArray(pts) && pts.length > 360 && pts.length <= 6000,
+           '全景应整圈采样且不超安全阀: ' + (pts && pts.length));
+    // node 无头环境地形未加载 → 高度只剩中观正弦 ±MESO_AMPLITUDE_PX，
+    // 这正是碰撞真值的取值范围，轮廓必须落在同一区间内
+    const rMin = (R - terrainMod.MESO_AMPLITUDE_PX) * zoom;
+    const rMax = (R + terrainMod.MESO_AMPLITUDE_PX) * zoom;
+    for (const p of pts) {
+        const d = Math.hypot(p.x - 640, p.y - 400);
+        assert(d >= rMin - 1 && d <= rMax + 1,
+               '轮廓半径应落在碰撞真值区间: ' + d + ' vs [' + rMin + ',' + rMax + ']');
+    }
+    const pts2 = planetRender.groundOutlinePoints(planet, cam, 1280, 800);
+    assert(JSON.stringify(pts) === JSON.stringify(pts2), '同参数轮廓应完全一致（可复现）');
+});
+
+test('groundOutlinePoints 远景：起伏不足半像素 → null（圆快路径）', () => {
+    const cam = { x: planet.x, y: planet.y, zoom: 1e-5 };
+    assert(planetRender.groundOutlinePoints(planet, cam, 1280, 800) === null,
+           'screenAmp 0.258px < 0.5 应走圆快路径');
+});
+
+test('groundOutlinePoints 贴地深 zoom：只采样可见弧段，成本有界', () => {
+    const R = planet.radius;
+    // 相机锁在船（地表顶点）上：星球中心在屏幕正下方 2.5e6 px 处
+    const cam = { x: planet.x, y: planet.y - R, zoom: 1 };
+    const pts = planetRender.groundOutlinePoints(planet, cam, 1280, 800);
+    assert(Array.isArray(pts) && pts.length > 0 && pts.length < 1000,
+           '贴地只应采样一小段弧: ' + (pts && pts.length));
+    // 所有采样点必须落在视口附近 —— 远侧星球绝不入采样
+    const halfDiag = Math.sqrt(1280 * 1280 + 800 * 800) / 2;
+    for (const p of pts) {
+        const d = Math.hypot(p.x - 640, p.y - 400);
+        assert(d <= halfDiag * 1.4, '采样点应落在可见弧附近: ' + d);
+    }
 });
 
 // ============================================================

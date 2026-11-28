@@ -15,23 +15,30 @@ server.py           协同服务器：静态文件 + /api/*（存档/飞船/操�
 ui/shared.css       全站 UI tokens + 原语（唯一事实源；四页 link 引入，页面内不再自带 tokens）
 
 js/
-  main.js           组合根：游戏状态、物理步、输入、渲染循环、网络、存档都在这（~2400 行）
+  main.js           组合根：游戏状态、物理步、输入、渲染循环、网络、存档都在这（~3500 行）
   core/constants.js 全部物理/尺度常量（唯一来源；各段注释解释互相约束，别单改一个数）
   core/format.js    距离/速度格式化（纯函数）
   world/planet.js   星球 + 引力 + 大气密度（纯计算，Node 可测）
+  world/terrain.js  地形高度场/群系查表（离线资源 + O(1) 查询；碰撞真值 groundRadiusAtWorld）
   ship/partTypes.js 部件定义表（质量/推力/尺寸的唯一事实源）
   ship/shipSpec.js  船体规格：质量/包围盒/质心/碰撞点（纯计算，Node 可测）
   ship/…            vessel/damage 计划中（见「边界」）
   physics/prediction.js  轨道预测：真空椭圆走解析几何，其余数值积分（与 physicsStep 同一套力）
   ui/achievements.js 成就 + toast + 面板
   ui/pauseMenu.js   ESC 暂停菜单：只管 DOM 开合，动作由 main.js 注入；paused 状态在 main.js
+  ui/update.js      启动更新检查（version.json 比对 + /api/update 应用）
   render/camera.js  相机状态对象
   render/sky.js     天空色/星表生成（纯计算，Node 可测；天空色只在「船在大气里
                     且视野被大气填满」时接管背景，远景永远是太空+大气光晕）
+  render/planet.js  星球渲染：贴图圆盘 + 地形轮廓裁剪 + 大气光晕。轮廓按碰撞真值
+                    groundRadiusAtWorld 采样（屏幕空间绘制，深 zoom 不抖），
+                    「看到的地表 = 撞到的地表」；纯几何助手 Node 可测
+  render/shipParts.js 零件绘制纯函数（shipRect/drawCapsule/drawShipPart/chuteAnchor…），
+                    参数进画布副作用出，不读游戏状态；build.html 尚有内联副本待收敛
 
 tools/tests/
   headless.mjs      手写浏览器桩（canvas/DOM/localStorage/断网 fetch/手动泵帧）
-  run.mjs           回归套件入口，23 个用例
+  run.mjs           回归套件入口（物理/损毁/分离/降落伞/多船/分级/暂停/天空/星球轮廓）
 docs/SMOKE-TEST.md  手测冒烟清单（10 条）
 ```
 
@@ -58,7 +65,7 @@ gameLoop（每帧，真实时间）
  ├─ 观战端: applyRemoteWorld() 插值服务器状态
  ├─ 渲染插值: 步进前后各快照一次状态，渲染按 alpha=累加器余量/步长 取插值位置
  │    （物理 60Hz 固定步进，高刷屏 240Hz 下不插值会 4 帧一跳——Fix Your Timestep）
- ├─ render（相机硬锁插值位置/星球/预测线（屏幕空间描边）/船/碎片）
+ ├─ render（相机硬锁插值位置/星球（屏幕空间：贴图+地形轮廓）/预测线/船/碎片）
  └─ 每 1s 自动 saveMission()（观战端不存）
 ```
 
