@@ -2743,19 +2743,203 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             c.restore();
         }
 
+        // 零件轮廓：直角矩形（去掉了所有圆角 —— 圆角在像素风的太空游戏里很违和）
+        // 名字保留 shipRoundRect 是为了不改几十个调用点
         function shipRoundRect(c, x, y, w, h, r) {
-            r = Math.min(r, w / 2, h / 2);
             c.beginPath();
-            c.moveTo(x + r, y);
-            c.arcTo(x + w, y, x + w, y + h, r);
-            c.arcTo(x + w, y + h, x, y + h, r);
-            c.arcTo(x, y + h, x, y, r);
-            c.arcTo(x, y, x + w, y, r);
+            c.rect(x, y, w, h);
+        }
+
+        // 真正的直角矩形（语义清晰版，新代码用这个）
+        function shipRect(c, x, y, w, h) {
+            c.beginPath();
+            c.rect(x, y, w, h);
+        }
+
+        // 切角矩形：左上 / 右下各切一个 45° 小角，比纯矩形有机械感
+        //   控舱、发动机这类「硬边」部件用这个
+        function shipBeveledRect(c, x, y, w, h, bevel) {
+            const b = Math.min(bevel, w * 0.3, h * 0.3);
+            c.beginPath();
+            c.moveTo(x + b, y);
+            c.lineTo(x + w, y);
+            c.lineTo(x + w, y + h - b);
+            c.lineTo(x + w - b, y + h);
+            c.lineTo(x, y + h);
+            c.lineTo(x, y + b);
             c.closePath();
         }
 
         // ==================== 指令舱（Spaceflight Simulator 风格）====================
         // 顶部对接环 → 银白锥形舱体 → 侧面舷窗 → 底部黑色隔热盾。全部矢量绘制。
+        // ==================== 喵星地表绘制 ====================
+        // 旧版就是一个纯蓝圆，完全看不出「星球」。
+        // 现在分四层画：基础地表 / 大陆 / 山脉 / 陨石坑，
+        // 全部用固定 seed 的伪随机，保证每次刷新长得一样。
+        //
+        // 颜色选的是「宜居行星」而不是蓝球：土黄 + 赭石 + 橄榄绿，
+        // 和 UI 的深石板底/琥珀强调也不冲突。
+        let _miaoxingCache = null;
+        let _miaoxingCacheR = 0;
+
+        function _mxRand(seed) {
+            let s = seed >>> 0;
+            return function () {
+                s = (s * 1664525 + 1013904223) >>> 0;
+                return s / 4294967296;
+            };
+        }
+
+        // 生成一次地形数据（按半径缓存，缩放时不重算）
+        function _miaoxingFeatures(radius) {
+            if (_miaoxingCache && Math.abs(_miaoxingCacheR - radius) < 1) {
+                return _miaoxingCache;
+            }
+            const rnd = _mxRand(20261108);
+            const continents = [];
+            const mountains = [];
+            const craters = [];
+
+            // 大陆：8 个不规则多边形，围绕球心分布
+            for (let i = 0; i < 8; i++) {
+                const ang = (i / 8) * Math.PI * 2 + rnd() * 0.5;
+                const dist = radius * (0.25 + rnd() * 0.55);
+                const cx = Math.cos(ang) * dist;
+                const cy = Math.sin(ang) * dist;
+                const size = radius * (0.16 + rnd() * 0.20);
+                const pts = [];
+                const n = 7 + Math.floor(rnd() * 4);
+                for (let k = 0; k < n; k++) {
+                    const a = (k / n) * Math.PI * 2;
+                    const rr = size * (0.65 + rnd() * 0.6);
+                    pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.85]);
+                }
+                continents.push({ pts: pts, tone: rnd() });
+            }
+
+            // 山脉：大陆上的短折线
+            for (let i = 0; i < 26; i++) {
+                const ang = rnd() * Math.PI * 2;
+                const dist = radius * (0.2 + rnd() * 0.68);
+                const x = Math.cos(ang) * dist;
+                const y = Math.sin(ang) * dist;
+                const len = radius * (0.03 + rnd() * 0.05);
+                const dir = rnd() * Math.PI * 2;
+                mountains.push({
+                    x: x, y: y,
+                    x2: x + Math.cos(dir) * len,
+                    y2: y + Math.sin(dir) * len,
+                    w: Math.max(1, radius * 0.004 * (0.6 + rnd() * 0.9)),
+                });
+            }
+
+            // 陨石坑：小圆 + 内圈
+            for (let i = 0; i < 34; i++) {
+                const ang = rnd() * Math.PI * 2;
+                const dist = radius * Math.sqrt(rnd()) * 0.92;
+                craters.push({
+                    x: Math.cos(ang) * dist,
+                    y: Math.sin(ang) * dist,
+                    r: radius * (0.008 + rnd() * 0.022),
+                });
+            }
+
+            _miaoxingCache = { continents, mountains, craters };
+            _miaoxingCacheR = radius;
+            return _miaoxingCache;
+        }
+
+        function drawMiaoxing(c, planet) {
+            const R = planet.radius;
+            const cx = planet.x, cy = planet.y;
+
+            // ---- 1. 基础地表（实色陶土黄）----
+            c.beginPath();
+            c.arc(cx, cy, R, 0, Math.PI * 2);
+            c.fillStyle = '#8a6a44';
+            c.fill();
+
+            // 后面的都裁到圆里
+            c.save();
+            c.beginPath();
+            c.arc(cx, cy, R * 0.999, 0, Math.PI * 2);
+            c.clip();
+
+            c.translate(cx, cy);
+            const feat = _miaoxingFeatures(R);
+
+            // ---- 2. 大陆块 ----
+            for (const cont of feat.continents) {
+                c.beginPath();
+                cont.pts.forEach(function (p, i) {
+                    if (i === 0) c.moveTo(p[0], p[1]);
+                    else c.lineTo(p[0], p[1]);
+                });
+                c.closePath();
+                // 两种色调交替：橄榄绿 / 深赭
+                c.fillStyle = cont.tone > 0.5 ? '#5e6b3c' : '#7a5a35';
+                c.fill();
+                c.strokeStyle = 'rgba(40, 30, 18, 0.35)';
+                c.lineWidth = Math.max(1, R * 0.002);
+                c.stroke();
+            }
+
+            // ---- 3. 山脉纹路（浅色高光线段）----
+            c.lineCap = 'round';
+            for (const m of feat.mountains) {
+                // 暗影（先画，稍偏下）
+                c.strokeStyle = 'rgba(35, 25, 15, 0.45)';
+                c.lineWidth = m.w * 1.4;
+                c.beginPath();
+                c.moveTo(m.x, m.y + m.w * 0.8);
+                c.lineTo(m.x2, m.y2 + m.w * 0.8);
+                c.stroke();
+                // 亮脊
+                c.strokeStyle = 'rgba(215, 195, 160, 0.55)';
+                c.lineWidth = m.w;
+                c.beginPath();
+                c.moveTo(m.x, m.y);
+                c.lineTo(m.x2, m.y2);
+                c.stroke();
+            }
+
+            // ---- 4. 陨石坑 ----
+            for (const cr of feat.craters) {
+                // 坑壁暗环
+                c.beginPath();
+                c.arc(cr.x, cr.y, cr.r, 0, Math.PI * 2);
+                c.fillStyle = 'rgba(50, 38, 24, 0.42)';
+                c.fill();
+                // 坑底稍亮
+                c.beginPath();
+                c.arc(cr.x + cr.r * 0.12, cr.y + cr.r * 0.12, cr.r * 0.62, 0, Math.PI * 2);
+                c.fillStyle = 'rgba(150, 125, 90, 0.30)';
+                c.fill();
+            }
+
+            c.restore();   // 解除裁剪
+
+            // ---- 5. 边缘暗角：让球有体积感，但只用一圈细阴影 ----
+            const shade = c.createRadialGradient(
+                cx - R * 0.35, cy - R * 0.35, R * 0.2,
+                cx, cy, R
+            );
+            shade.addColorStop(0, 'rgba(0, 0, 0, 0)');
+            shade.addColorStop(0.72, 'rgba(0, 0, 0, 0)');
+            shade.addColorStop(1, 'rgba(0, 0, 0, 0.42)');
+            c.beginPath();
+            c.arc(cx, cy, R, 0, Math.PI * 2);
+            c.fillStyle = shade;
+            c.fill();
+
+            // ---- 6. 地表轮廓线 ----
+            c.beginPath();
+            c.arc(cx, cy, R, 0, Math.PI * 2);
+            c.strokeStyle = 'rgba(60, 45, 28, 0.75)';
+            c.lineWidth = Math.max(1, R * 0.0015);
+            c.stroke();
+        }
+
         function drawCapsule(c, x, y, w, h) {
             const cx = x + w / 2;
 
@@ -2780,14 +2964,16 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             c.lineTo(cx - botW / 2 + 3, bodyBot);
             c.quadraticCurveTo(cx - botW / 2, bodyBot, cx - botW / 2, bodyBot - 3);
             c.closePath();
-            const bodyGrad = c.createLinearGradient(cx - botW / 2, 0, cx + botW / 2, 0);
-            bodyGrad.addColorStop(0.00, '#9aa5b1'); bodyGrad.addColorStop(0.18, '#e9eef4');
-            bodyGrad.addColorStop(0.42, '#fbfdff'); bodyGrad.addColorStop(0.72, '#d5dde6');
-            bodyGrad.addColorStop(1.00, '#8e99a5');
-            c.fillStyle = bodyGrad; c.fill();
+            // 舱体：实色，靠左右两条明暗带做出圆柱感（不用渐变）
+            c.fillStyle = '#e2e8ef'; c.fill();
             c.strokeStyle = '#6f7a86'; c.lineWidth = 1.2; c.stroke();
 
             c.save(); c.clip();
+            // 左侧亮带 / 右侧暗带：模拟圆柱受光
+            c.fillStyle = 'rgba(255, 255, 255, 0.55)';
+            c.fillRect(cx - botW / 2, bodyTop, botW * 0.16, bodyBot - bodyTop);
+            c.fillStyle = 'rgba(90, 105, 120, 0.22)';
+            c.fillRect(cx + botW / 2 - botW * 0.16, bodyTop, botW * 0.16, bodyBot - bodyTop);
             c.strokeStyle = 'rgba(120, 132, 146, 0.55)'; c.lineWidth = 1;
             for (const f of [0.32, 0.68]) {
                 const px = cx - botW / 2 + botW * f;
@@ -2801,10 +2987,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             const winR = w * 0.115, winY = bodyTop + (bodyBot - bodyTop) * 0.42;
             for (const ox of [-w * 0.16, w * 0.16]) {
                 c.beginPath(); c.arc(cx + ox, winY, winR, 0, Math.PI * 2);
-                const wg = c.createRadialGradient(cx + ox - winR * 0.3, winY - winR * 0.3, winR * 0.1, cx + ox, winY, winR);
-                wg.addColorStop(0, '#7fc4ff'); wg.addColorStop(0.55, '#2f7fc4'); wg.addColorStop(1, '#123a5e');
-                c.fillStyle = wg; c.fill();
-                c.strokeStyle = '#4a5a6a'; c.lineWidth = 1.4; c.stroke();
+                // 舷窗：实色深蓝玻璃（去掉径向渐变），左上角留一盏高光
+                c.fillStyle = '#24485f'; c.fill();
                 c.beginPath(); c.arc(cx + ox - winR * 0.3, winY - winR * 0.32, winR * 0.28, 0, Math.PI * 2);
                 c.fillStyle = 'rgba(255,255,255,0.6)'; c.fill();
             }
@@ -2816,10 +3000,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             c.lineTo(cx + botW * 0.44, y + h);
             c.lineTo(cx - botW * 0.44, y + h);
             c.closePath();
-            const shieldGrad = c.createLinearGradient(cx - botW / 2, 0, cx + botW / 2, 0);
-            shieldGrad.addColorStop(0.00, '#2a2f36'); shieldGrad.addColorStop(0.30, '#565e68');
-            shieldGrad.addColorStop(0.55, '#454c55'); shieldGrad.addColorStop(1.00, '#22262b');
-            c.fillStyle = shieldGrad; c.fill();
+            // 隔热盾：实色深灰（去掉横向渐变）
+            c.fillStyle = '#3d444c'; c.fill();
             c.strokeStyle = '#1a1d21'; c.lineWidth = 1; c.stroke();
             c.save(); c.clip();
             c.strokeStyle = 'rgba(15, 17, 20, 0.8)'; c.lineWidth = 0.9;
@@ -2857,23 +3039,38 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 drawCapsule(c, x, y, w, h);
 
             } else if (type === 'tank') {
-                const grad = c.createLinearGradient(x, 0, x + w, 0);
-                grad.addColorStop(0, '#cfd9e4'); grad.addColorStop(0.35, t.body); grad.addColorStop(1, '#b9c6d4');
-                shipRoundRect(c, x, y, w, h, w * 0.18);
-                c.fillStyle = grad; c.fill();
-                c.strokeStyle = t.edge; c.lineWidth = 1; c.stroke();
+                // 燃料箱：实色底部 + 左侧一条亮边做体积感（不用渐变）
+                shipRect(c, x, y, w, h);
+                c.fillStyle = t.body;
+                c.fill();
+                // 左缘高光（2px 亮条）
+                const hiW = Math.max(1.5, w * 0.09);
+                c.fillStyle = 'rgba(255, 255, 255, 0.42)';
+                c.fillRect(x + 1, y + 1, hiW, h - 2);
+                // 右缘暗边
+                c.fillStyle = 'rgba(0, 0, 0, 0.18)';
+                c.fillRect(x + w - hiW, y + 1, hiW - 1, h - 2);
+                // 边框
+                c.strokeStyle = t.edge; c.lineWidth = 1;
+                shipRect(c, x + 0.5, y + 0.5, w - 1, h - 1); c.stroke();
+                // 橙色警示带
                 c.fillStyle = t.accent;
-                const bandH = Math.max(2, h * 0.07);
+                const bandH = Math.max(2, h * 0.06);
                 c.fillRect(x + 2, y + h * 0.32, w - 4, bandH);
                 c.fillRect(x + 2, y + h * 0.60, w - 4, bandH);
 
             } else if (type === 'engine') {
                 const bodyH = h * 0.58;
-                const grad = c.createLinearGradient(x, 0, x + w, 0);
-                grad.addColorStop(0, '#6f7b89'); grad.addColorStop(0.4, t.body); grad.addColorStop(1, '#616c78');
-                shipRoundRect(c, x, y, w, bodyH, w * 0.14);
-                c.fillStyle = grad; c.fill();
-                c.strokeStyle = t.edge; c.lineWidth = 1; c.stroke();
+                // 发动机本体：切角矩形（上右 / 下左各切一刀，像机械件）
+                shipBeveledRect(c, x, y, w, bodyH, Math.max(2, w * 0.12));
+                c.fillStyle = t.body;
+                c.fill();
+                // 左侧亮边
+                c.fillStyle = 'rgba(255, 255, 255, 0.30)';
+                c.fillRect(x + 1, y + 2, Math.max(1.5, w * 0.08), bodyH - 4);
+                c.strokeStyle = t.edge; c.lineWidth = 1;
+                shipBeveledRect(c, x + 0.5, y + 0.5, w - 1, bodyH - 1, Math.max(2, w * 0.12));
+                c.stroke();
                 c.beginPath();
                 c.moveTo(x + w * 0.22, y + bodyH);
                 c.lineTo(x + w * 0.78, y + bodyH);
@@ -2899,11 +3096,16 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 const px = x + sx + (anc.right ? sx : 0) - (anc.left ? sx : 0);
                 // 网格下方 = 屏幕下方：有结构就贴下去
                 const py = y + sy + (anc.below ? sy : 0) - (anc.above ? sy : 0);
-                const grad = c.createLinearGradient(px, 0, px + pw, 0);
-                grad.addColorStop(0, '#7a4a16'); grad.addColorStop(0.4, '#b5762a'); grad.addColorStop(1, '#8a5a20');
-                shipRoundRect(c, px, py, pw, ph, pw * 0.28);
-                c.fillStyle = grad; c.fill();
-                c.strokeStyle = '#5a3a10'; c.lineWidth = 1; c.stroke();
+                // 伞包：实色暗橙 + 左亮右暗
+                shipRect(c, px, py, pw, ph);
+                c.fillStyle = '#a86a24';
+                c.fill();
+                c.fillStyle = 'rgba(255, 220, 160, 0.28)';
+                c.fillRect(px + 1, py + 1, pw * 0.22, ph - 2);
+                c.fillStyle = 'rgba(0, 0, 0, 0.20)';
+                c.fillRect(px + pw * 0.80, py + 1, pw * 0.18, ph - 2);
+                c.strokeStyle = '#5a3a10'; c.lineWidth = 1;
+                shipRect(c, px + 0.5, py + 0.5, pw - 1, ph - 1); c.stroke();
                 // 十字捆扎带（暗卡其）
                 c.strokeStyle = '#c9b48a';
                 c.lineWidth = Math.max(1, pw * 0.09);
@@ -2917,11 +3119,16 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
 
             } else if (type === 'decoupler') {
                 // 分离器：深灰扁环 + 黄色警示条纹（按空格切断）
-                const grad = c.createLinearGradient(x, 0, x + w, 0);
-                grad.addColorStop(0, '#31383f'); grad.addColorStop(0.4, t.body); grad.addColorStop(1, '#3a424a');
-                shipRoundRect(c, x, y, w, h, Math.min(3, h * 0.3));
-                c.fillStyle = grad; c.fill();
-                c.strokeStyle = t.edge; c.lineWidth = 1; c.stroke();
+                // 分离器：实色薄环 + 上下亮暗边
+                shipRect(c, x, y, w, h);
+                c.fillStyle = t.body;
+                c.fill();
+                c.fillStyle = 'rgba(255, 255, 255, 0.16)';
+                c.fillRect(x + 1, y + 1, w - 2, Math.max(1, h * 0.12));
+                c.fillStyle = 'rgba(0, 0, 0, 0.22)';
+                c.fillRect(x + 1, y + h - Math.max(1, h * 0.12) - 1, w - 2, Math.max(1, h * 0.12));
+                c.strokeStyle = t.edge; c.lineWidth = 1;
+                shipRect(c, x + 0.5, y + 0.5, w - 1, h - 1); c.stroke();
                 c.fillStyle = t.accent;
                 const bandH = Math.max(1.5, h * 0.18);
                 c.fillRect(x + 1, y + h * 0.2, w - 2, bandH);
@@ -3022,36 +3229,38 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             ctx.scale(camera.zoom, camera.zoom);
             ctx.translate(-camera.x, -camera.y);
 
-            // 星球
-            ctx.beginPath();
-            ctx.arc(planet.x, planet.y, planet.radius, 0, Math.PI * 2);
-            ctx.fillStyle = '#4a90d9';
-            ctx.fill();
+            // ---- 喵星本体：实色地表 + 地形 ----
+            // 旧版是一个纯蓝圆，看不出「这是个星球」。现在画三层：
+            //   1) 基础地表（土黄 / 陶土色，呼应「喵星」这种宜居行星）
+            //   2) 大陆块（暗一点的赭石色，不规则多边形）
+            //   3) 山脉纹路 + 陨石坑（浅色高光 / 深色圆坑）
+            // 全部用 seed 固定的伪随机生成，保证每次刷新地形一样。
+            drawMiaoxing(ctx, planet);
 
             // ---- 大气层：由内到外指数衰减的渐变光晕 ----
             // 大气改成指数模型后，视觉上也跟着来：
             // 用多层渐变模拟 exp(-alt/H)，而不是「一整块蓝色到边界截断」。
             // 最外面画到 3 倍标高（密度约 5%），看着就是「渐渐消失」。
             {
-                const h = ATMO_SCALE_HEIGHT;             // 标高
-                const outer = Math.min(atmoThickness() * 1.6, h * 6);   // 画到多远
+                // 大气层：不再画一大圈蓝雾 —— 只在星球边缘留一层很窄的冷光，
+                // 像真空中看到的地球边缘那样。浓度可以看出来，但不成蓝色调。
+                const h = ATMO_SCALE_HEIGHT;
+                const outer = Math.min(atmoThickness() * 0.5, h * 2.2);
                 const atmoGrad = ctx.createRadialGradient(
                     planet.x, planet.y, planet.radius,
                     planet.x, planet.y, planet.radius + outer
                 );
-                // 按 exp 曲线布色标，越往外越透明
-                for (let i = 0; i <= 8; i++) {
-                    const f = i / 8;
-                    const altPx = outer * f;
-                    const dens = Math.exp(-altPx / h);
-                    const alpha = 0.40 * dens;
-                    atmoGrad.addColorStop(f, 'rgba(120, 190, 255, ' + alpha.toFixed(3) + ')');
+                for (let i = 0; i <= 6; i++) {
+                    const f = i / 6;
+                    const dens = Math.exp(-(outer * f) / h);
+                    // 透明度上限从 0.40 砍到 0.14，颜色也偏中性灰蓝而不是亮蓝
+                    const alpha = 0.14 * dens;
+                    atmoGrad.addColorStop(f, 'rgba(150, 175, 200, ' + alpha.toFixed(3) + ')');
                 }
                 ctx.beginPath();
                 ctx.arc(planet.x, planet.y, planet.radius + outer, 0, Math.PI * 2);
                 ctx.fillStyle = atmoGrad;
                 ctx.fill();
-
             }
             ctx.restore();   // 世界层 1 结束
 
