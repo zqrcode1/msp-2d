@@ -3,10 +3,11 @@
 // 有新版本就弹窗问一句：更新 / 不更新。
 //
 // 更新流程（玩家什么都不用做）：
-//   1. 下载 msp2d.zip
+//   1. 优先下增量包 msp2d-patch-*.zip（小得多），没有就用完整包 msp2d.zip
 //   2. 交给本地 server.py 的 /api/update 接口
 //   3. 服务端解压 + 覆盖文件，但**绝不碰**存档和玩家自己造的东西
-//   4. 提示「更新完成，刷新页面」
+//      （服务端会先备份再写，中途出错自动回滚）
+//   4. 提示「更新完成，存档完好，刷新页面」
 //
 // 关键：整个流程在 server.py 里做，浏览器只负责发指令。
 // 因为浏览器没有权限写本地磁盘，必须借服务端的力。
@@ -49,11 +50,18 @@ export async function checkForUpdate(timeoutMs = 6000) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const info = await res.json();
         if (!info || typeof info.version !== 'string') throw new Error('version.json 格式不对');
+        // 增量包只对「从 patchFrom 升上来」的玩家有效。
+        // 版本对不上就退回完整包 —— 拿错增量包会覆盖出残缺的代码树。
+        const patchOk = !!info.patch
+            && (!info.patchFrom || compareVersion(GAME_VERSION, info.patchFrom) >= 0);
+
         return {
             ok: true,
             latest: info.version,
             notes: info.notes || '',
             zip: info.zip || '',
+            patch: patchOk ? info.patch : '',
+            patchFrom: info.patchFrom || '',
             released: info.released || '',
             hasUpdate: compareVersion(info.version, GAME_VERSION) > 0,
         };
@@ -62,6 +70,17 @@ export async function checkForUpdate(timeoutMs = 6000) {
     } finally {
         clearTimeout(timer);
     }
+}
+
+/**
+ * 选这次更新该下哪个包。
+ * 有增量包就下增量包（几百 KB），没有就下完整包（几 MB）。
+ * 增量包应用失败时，调用方可以再用 pickUpdateUrl(..., true) 退回完整包重试。
+ */
+export function pickUpdateUrl(info, forceFull = false) {
+    if (!info) return '';
+    if (!forceFull && info.patch) return info.patch;
+    return info.zip || '';
 }
 
 /**

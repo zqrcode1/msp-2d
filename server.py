@@ -683,29 +683,126 @@ class GameHandler(http.server.SimpleHTTPRequestHandler):
             if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])):
                 extract_dir = os.path.join(extract_dir, entries[0])
 
-            # ---- 4. 逐个文件覆盖（跳过存档）----
-            replaced, skipped = 0, 0
+            # ---- 4. 收集要覆盖的文件清单（先不写，全部校验完再动）----
+            #
+            # 【为什么要两阶段】
+            # 边遍历边复制，中途出错（权限/磁盘满/压缩包坏了）会留下半新半旧的代码，
+            # 游戏直接起不来。改成：先算清单 -> 备份旧文件 -> 逐个写 -> 出错全回滚。
+
+            to_write = []      # [(src, dst)]
+            to_delete = []     # [dst]
+            skipped = 0
+
             for root, dirs, files in os.walk(extract_dir):
                 rel_root = os.path.relpath(root, extract_dir)
                 if rel_root == ".":
                     rel_root = ""
-                # 跳过不该覆盖的目录
-                dirs[:] = [d for d in dirs if d not in (".git", "__pycache__", "backups")]
+                dirs[:] = [d for d in dirs if d not in (".git", "__pycache__", "backups", "node_modules")]
 
                 for fn in files:
-                    # 存档文件一律不碰
+                    src = os.path.join(root, fn)
+                    rel = os.path.join(rel_root, fn) if rel_root else fn
+
+                    # 增量包的删除清单，单独处理
+                    if fn == "_deleted.txt":
+                        try:
+                            with open(src, "r", encoding="utf-8") as df:
+                                for line in df:
+                                    p = line.strip().replace("\\", "/")
+                                    if p and not p.startswith("..") and not os.path.isabs(p):
+                                        to_delete.append(os.path.join(BASE_DIR, p))
+                        except OSError:
+                            pass
+                        continue
+
+                    # 【存档保护】
+                    # 不只按文件名，还按**相对路径**判断 ——
+                    # 防止压缩包用 lib/../savegame.json 这种路径绕过。
                     if fn in self.PROTECTED_FILES:
                         skipped += 1
                         continue
-                    src = os.path.join(root, fn)
-                    dst = os.path.join(BASE_DIR, rel_root, fn) if rel_root else os.path.join(BASE_DIR, fn)
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    norm_rel = os.path.normpath(rel).replace("\\", "/")
+                    if norm_rel.startswith("..") or os.path.isabs(norm_rel):
+                        print(f"[{stamp}] [更新] 跳过非法路径: {rel}")
+                        skipped += 1
+                        continue
+                    base_name = os.path.basename(norm_rel)
+                    if base_name in self.PROTECTED_FILES:
+                        skipped += 1
+                        continue
+                    # 存档目录整体跳过
+                    if norm_rel.split("/")[0] in ("backups", "saves"):
+                        skipped += 1
+                        continue
+
+                    to_write.append((src, os.path.join(BASE_DIR, norm_rel)))
+
+            if not to_write and not to_delete:
+                print(f"[{stamp}] [更新] 压缩包里没有可用的文件")
+                self.send_json({"ok": False, "error": "压缩包里没有可更新的文件"}, status=400)
+                return
+
+            # ---- 5. 备份将要被覆盖的文件（回滚用）----
+            rollback_dir = os.path.join(tmp_root, "rollback")
+            os.makedirs(rollback_dir, exist_ok=True)
+            backed_up = []      # [(原文, 备份)]
+
+            for _src, dst in to_write:
+                if os.path.isfile(dst):
+                    bkp = os.path.join(rollback_dir, str(len(backed_up)) + ".bak")
+                    try:
+                        shutil.copy2(dst, bkp)
+                        backed_up.append((dst, bkp))
+                    except OSError as e:
+                        print(f"[{stamp}] [更新] 备份失败 {dst}: {e}")
+
+            # ---- 6. 写入 ----
+            replaced = 0
+            try:
+                for src, dst in to_write:
+                    d = os.path.dirname(dst)
+                    if d:
+                        os.makedirs(d, exist_ok=True)
                     shutil.copy2(src, dst)
                     replaced += 1
 
-            print(f"[{stamp}] [更新] 完成：覆盖 {replaced} 个文件，跳过 {skipped} 个存档")
-            self.send_json({"ok": True, "replaced": replaced, "skipped": skipped,
-                            "message": "更新完成，刷新页面生效"})
+                # 删除清单里的文件（增量包专用）
+                deleted_count = 0
+                for p in to_delete:
+                    try:
+                        if os.path.isfile(p):
+                            os.remove(p)
+                            deleted_count += 1
+                    except OSError:
+                        pass
+
+            except Exception as e:
+                # ---- 回滚：把刚才覆盖掉的文件还原 ----
+                print(f"[{stamp}] [更新] 写入失败，开始回滚: {e}")
+                restored = 0
+                for dst, bkp in backed_up:
+                    try:
+                        shutil.copy2(bkp, dst)
+                        restored += 1
+                    except OSError:
+                        pass
+                print(f"[{stamp}] [更新] 已回滚 {restored} 个文件")
+                self.send_json({"ok": False, "error": "写入失败，已回滚: " + str(e)}, status=500)
+                return
+
+            print(f"[{stamp}] [更新] 完成：覆盖 {replaced} 个文件，跳过 {skipped} 个存档，"
+                  f"删除 {len(to_delete)} 个旧文件")
+
+            # 存档是否还在（更新后要确认一次，让玩家放心）
+            save_ok = os.path.isfile(SAVE_PATH)
+            self.send_json({
+                "ok": True,
+                "replaced": replaced,
+                "skipped": skipped,
+                "deleted": len(to_delete),
+                "saveIntact": save_ok,
+                "message": "更新完成，刷新页面生效",
+            })
 
         except Exception as e:
             print(f"[{stamp}] [更新] 失败: {e}")

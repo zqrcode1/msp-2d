@@ -3267,16 +3267,49 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 return;
             }
 
-            setStatus('正在下载…');
-            try {
-                const result = await applyUpdate(window.__pendingUpdateZip || '');
-                setStatus('更新完成，正在刷新…', 'ok');
-                setTimeout(() => location.reload(), 900);
-            } catch (err) {
-                setStatus('更新失败：' + (err.message || err), 'err');
+            // 先试增量包（几百 KB），失败再退回完整包（几 MB）
+            const tryUrls = [];
+            if (window.__pendingUpdatePatch) tryUrls.push(window.__pendingUpdatePatch);
+            if (window.__pendingUpdateZip) tryUrls.push(window.__pendingUpdateZip);
+            if (tryUrls.length === 0) {
+                setStatus('更新失败：没有可用的下载地址', 'err');
                 btnYes.disabled = false;
                 btnNo.disabled = false;
+                return;
             }
+
+            let result = null;
+            let lastErr = null;
+            for (let i = 0; i < tryUrls.length; i++) {
+                const url = tryUrls[i];
+                const isPatch = (url === window.__pendingUpdatePatch);
+                setStatus(isPatch ? '正在下载增量包…' : '正在下载完整包…');
+                try {
+                    result = await applyUpdate(url);
+                    break;
+                } catch (err) {
+                    lastErr = err;
+                    if (isPatch) {
+                        setStatus('增量包失败，改用完整包重试…', 'ok');
+                    }
+                }
+            }
+
+            if (!result) {
+                setStatus('更新失败：' + (lastErr && (lastErr.message || lastErr) || '未知错误'), 'err');
+                btnYes.disabled = false;
+                btnNo.disabled = false;
+                return;
+            }
+
+            // 告诉玩家存了哪些东西、存档还在不在 —— 更新最怕的就是「存档没了」
+            const bits = [];
+            if (result.replaced) bits.push(result.replaced + ' 个文件已更新');
+            if (result.skipped) bits.push(result.skipped + ' 个存档文件已保护');
+            if (result.deleted) bits.push(result.deleted + ' 个旧文件已清理');
+            const saveNote = result.saveIntact ? '存档完好' : '当前没有存档';
+            setStatus('更新完成（' + bits.join('，') + '）。' + saveNote + '，即将刷新…', 'ok');
+            setTimeout(() => location.reload(), 1600);
         });
     }
 
@@ -3285,7 +3318,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         const info = await checkForUpdate();
         if (!info.ok || !info.hasUpdate) return;   // 没更新 / 查不到，静默
 
-        window.__pendingUpdateZip = info.zip;
+        window.__pendingUpdateZip = info.zip;       // 完整包（兜底）
+        window.__pendingUpdatePatch = info.patch || '';  // 增量包（优先）
         elFrom.textContent = 'v' + GAME_VERSION;
         elTo.textContent = 'v' + info.latest;
         if (info.notes) elNotes.textContent = info.notes;
