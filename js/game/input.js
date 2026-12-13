@@ -96,7 +96,7 @@ function applyTouchPanel() {
 }
 
 function toggleTouchPanel() {
-    getTouchPanelOn() = !getTouchPanelOn();
+    setTouchPanelOn(!getTouchPanelOn());
     try { localStorage.setItem('msp2d-touch-v2', getTouchPanelOn() ? '1' : '0'); } catch (e) {}
     applyTouchPanel();
 }
