@@ -674,11 +674,43 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             const centerX = rawX + (sdx / slen) * dh;
             const centerY = rawY + (sdy / slen) * dh;
 
-            // 「上」方向 = 这个点的径向方向（背离球心）
-            const outX = centerX - pl.x, outY = centerY - pl.y;
-            const outLen = Math.hypot(outX, outY) || 1;
-            const nx = outX / outLen;      // 单位「上」向量
-            const ny = outY / outLen;
+            // ---- 「上」方向：沿坡面求切线再转 90° ----
+            //
+            // 【为什么不用径向方向】
+            //   径向 = 垂直于「完美球面」。但地表有地形起伏，
+            //   站在坡上应该垂直于**坡面**，否则一只脚悬空。
+            //   实测：坡约 4°，站宽 88 px，一只脚悬空约 6 px（腿高 12 px，看得出来）。
+            //
+            // 【怎么求坡面切线】
+            //   取站底左右两点（相距 ST_W），各自查地表半径，
+            //   两点的高度差就是坡度。
+            //   ⚠️ 之前踩过坑：用 88*0.42 = 37 px 采样时，
+            //   两点投影到球面后几乎重合（37/2500000 弧度太小），
+            //   切线算出来是 (0,0)，法线退化成随机方向。
+            //   这次用「高度差 / 水平距离」直接算斜率，不用投影——
+            //   高度差本身是 groundRadiusAtWorld 的返回值之差，数值稳定。
+            const halfSpan = ST_W * 0.5;
+            const gL = groundRadiusAtWorld(shipX - rx * halfSpan, shipY - ry * halfSpan);
+            const gR = groundRadiusAtWorld(shipX + rx * halfSpan, shipY + ry * halfSpan);
+            // slope = 每单位水平距离的高度变化（沿「右」方向）
+            const slope = (gR - gL) / (halfSpan * 2);
+
+            // 坡面切线方向（沿地表）= (右向量) + slope * (径向)
+            const radX = (centerX - pl.x), radY = (centerY - pl.y);
+            const radLen = Math.hypot(radX, radY) || 1;
+            const uxRad = radX / radLen, uyRad = radY / radLen;   // 单位径向（朝外）
+
+            const tx = rx + slope * uxRad;
+            const ty = ry + slope * uyRad;
+            const tLen = Math.hypot(tx, ty) || 1;
+            const utx = tx / tLen, uty = ty / tLen;               // 单位切线
+
+            // 「上」= 切线逆时针转 90°，并且要朝球外
+            //   切线在屏幕坐标里，右手系下「逆时针」= (ty, -tx)
+            let nx = uty, ny = -utx;
+            if (nx * uxRad + ny * uyRad < 0) { nx = -uty; ny = utx; }
+            const nLen = Math.hypot(nx, ny) || 1;
+            nx /= nLen; ny /= nLen;
 
             // 由「上」方向反推角度。
             //
