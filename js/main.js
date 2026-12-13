@@ -17,10 +17,15 @@ import { loadTerrain, isTerrainReady, heightAtAngle, biomeAtAngle,
          describeTerrainAt } from './world/terrain.js';
 import { predictPath, predictPathOrigin } from './physics/prediction.js';
 import { camera } from './render/camera.js';
-import { skyTint, starVisibility, skyAmount, atmoView, makeStarLayer, STAR_COLORS } from './render/sky.js';
+import { skyTint, starVisibility, skyAmount, atmoView } from './render/sky.js';
+import { buildStarfield, drawStarfield, resetStarfield } from './render/starfield.js';
 import { drawPlanetBody, drawAtmosphereHalo, tracePlanetGround } from './render/planet.js';
 import { placeStation, getStation, drawStation, resolveStationCollision,
          hitsStation } from './world/station.js';
+import { makePhysics } from './game/physics.js';
+import { makeVesselSystem } from './game/vessel.js';
+import { makeInput } from './game/input.js';
+import { makeHud } from './game/hud.js';
 import { drawShipPart, chuteAnchor } from './render/shipParts.js';
 import { unlock, settleMission, updateAchievementToast, toggleAchievementPanel,
          resetToasts, toastQueue, achieved, achievements,
@@ -38,55 +43,6 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 逻辑画布尺寸（绘制时统一用这两个，替代以前写死的 1000 / 700）
         let canvasW = 1000, canvasH = 700;
 
-        // ==================== 星空（offscreen 预渲染 + 轻视差） ====================
-        // 远层钉死屏幕（真·无穷远，零视差）；近层按「相机屏幕位移」积分 6%
-        // 视差——对平移有正确的远近层次，对缩放完全无感（不会出现缩放时
-        // 星星狂流）。每帧只有 2~5 次 drawImage，成本忽略不计。
-        // 注意：必须在 fitCanvas() 首次调用之前完成 let/const 初始化（TDZ）。
-        const STAR_PARALLAX = 0.06;
-        const STAR_NEAR_MARGIN = 128;
-        let starFarCv = null, starNearCv = null;
-        let starOx = 0, starOy = 0;                  // 近层视差累积位移
-        let starCamX = null, starCamY = null;        // 上一帧相机位置（求屏幕位移用）
-
-        function paintStars(c, stars) {
-            for (const s of stars) {
-                const [r, g, b] = STAR_COLORS[s.c];
-                c.globalAlpha = s.a;
-                c.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
-                c.beginPath();
-                c.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-                c.fill();
-                if (s.cross) {                       // 十字亮星：横竖两道细光芒
-                    c.globalAlpha = s.a * 0.5;
-                    c.strokeStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
-                    c.lineWidth = 1;
-                    c.beginPath();
-                    c.moveTo(s.x - s.crossR, s.y); c.lineTo(s.x + s.crossR, s.y);
-                    c.moveTo(s.x, s.y - s.crossR); c.lineTo(s.x, s.y + s.crossR);
-                    c.stroke();
-                }
-            }
-            c.globalAlpha = 1;
-        }
-
-        function buildStarfield() {
-            if (!document.createElement) return;     // 兜底：极端桩环境没有 createElement
-            // 远层：贴满画布，细小暗淡
-            starFarCv = document.createElement('canvas');
-            starFarCv.width = Math.max(1, canvasW);
-            starFarCv.height = Math.max(1, canvasH);
-            paintStars(starFarCv.getContext('2d'),
-                makeStarLayer(20261031, starFarCv.width, starFarCv.height, 240,
-                    { rMin: 0.4, rMax: 1.1, aMin: 0.25, aMax: 0.7 }));
-            // 近层：四周各留 128px 余量做成可平铺瓦片，稍大稍亮 + 十字亮星
-            starNearCv = document.createElement('canvas');
-            starNearCv.width = Math.max(1, canvasW + STAR_NEAR_MARGIN * 2);
-            starNearCv.height = Math.max(1, canvasH + STAR_NEAR_MARGIN * 2);
-            paintStars(starNearCv.getContext('2d'),
-                makeStarLayer(975310, starNearCv.width, starNearCv.height, 84,
-                    { rMin: 0.8, rMax: 1.8, aMin: 0.5, aMax: 0.95, crosses: 7 }));
-        }
 
         function fitCanvas() {
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -98,7 +54,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             canvas.style.height = h + 'px';
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);  // 之后所有绘制都用逻辑坐标
             canvasW = w; canvasH = h;
-            buildStarfield();                        // 星空 offscreen 跟着画布尺寸重建
+            buildStarfield(canvasW, canvasH);                        // 星空 offscreen 跟着画布尺寸重建
         }
         fitCanvas();
         window.addEventListener('resize', () => { fitCanvas(); });
@@ -449,35 +405,11 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             dirty: true,
         };
 
-        function invalidateShipCache() { shipCache.dirty = true; }
 
-        function rebuildShipCache() {
-            let alive = 0, capsule = 0, engine = 0, fuelCap = 0, dryMass = 0, thrust = 0;
-            for (const p of shipDef.parts) {
-                if (destroyed.has(p.id)) continue;
-                const t = PART_TYPES[p.type];
-                if (!t) continue;
-                alive++;
-                if (p.type === 'capsule') capsule++;
-                if (p.type === 'engine') engine++;
-                fuelCap += t.fuel;
-                dryMass += t.mass;
-                thrust += t.thrust;
-            }
-            shipCache.alive = alive;
-            shipCache.total = shipDef.parts.length;
-            shipCache.capsule = capsule;
-            shipCache.engine = engine;
-            shipCache.fuelCap = fuelCap;
-            shipCache.dryMass = dryMass;
-            shipCache.thrust = thrust;
-            shipCache.dirty = false;
-            return shipCache;
-        }
 
-        function shipInfo() {
-            return shipCache.dirty ? rebuildShipCache() : shipCache;
-        }
+
+
+
 
         // 活着的部件算出来的燃料容量（炸掉的箱子不再提供容量）
         function aliveFuelCap() { return shipInfo().fuelCap; }
@@ -736,6 +668,169 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             st.placed = true;
         }
 
+        // ==================== 物理模块（js/game/physics.js）====================
+        //
+        // 燃料 / 质量 / 推力 / 再入热 / 撞击损伤 都在那个文件里。
+        // 这里把状态读写器注入进去，再把函数名接回本地，所以后面代码
+        // 写 `shipMass()` `applyImpact(sp)` 这些照常工作。
+        //
+        // 【为什么注入读函数而不是传变量】
+        //   shipDef / SPEC / partHP / destroyed 是 let，会被整体重新赋值
+        //   （换船 / 读档 / 分离 / 读档重置）。如果传值进去，
+        //   换船后 physics 里拿到的还是旧引用 —— 那是很隐蔽的 bug。
+        //   传 getter 就永远读到当前值。
+        const _phys = makePhysics({
+            rocket,
+            getShipDef:   () => shipDef,
+            getSpec:      () => SPEC,
+            getPartHP:    () => partHP,
+            getPartTemp:  () => partTemp,
+            getDestroyed: () => destroyed,
+            getSevered:   () => severed,
+            getMainView:  () => mainView,
+            getVessels:   () => vessels,
+            getDebris:    () => debris,
+            getImpactBudget: () => impactBudget,
+            setImpactBudget: (v) => { impactBudget = v; },
+            addWrecked:   (n) => { wreckedCount += (n || 1); },
+            addHeatWrecked: (n) => { heatWrecked += (n || 1); },
+            toast:        (obj) => toastQueue.push(obj),
+            unlock:       (id) => unlock(id),
+            invalidateShipCache: () => invalidateShipCache(),
+            bubbleUp:     (v) => checkSeparation(v),
+            shipInfoFn:   () => shipInfo(),
+            alivePartCountFn:     (v) => alivePartCount(v),
+            hasWorkingCapsuleFn:  (v) => hasWorkingCapsule(v),
+            surfaceAltPxFn: () => surfaceAltitudePx(),
+        });
+
+        // 接回本地名字（测试和后面的代码都按这些名字调用）
+        const {
+            tankFuel, aliveTanks, totalFuel, totalCap, totalRatio,
+            drainFuel, setFuelRatio, partsRatio, shipMass, thrustAccel,
+            initPartTemp, partWindExposure, updateHeat, hottestPart,
+            atmoStatusText, resetImpactBudget, impactExposure, applyImpact,
+            blowUpPart,
+        } = _phys;
+
+        // ==================== 船体 / 多船（js/game/vessel.js）====================
+        const _vessel = makeVesselSystem({
+            rocket,
+            getShipDef: () => shipDef,     assignShipDefRef: (v) => { shipDef = v; },
+            getSpec:    () => SPEC,        assignSpecRef:    (v) => { SPEC = v; },
+            getPartHP:  () => partHP,      assignPartHPRef:  (v) => { partHP = v; },
+            getPartTemp:() => partTemp,    assignPartTempRef:(v) => { partTemp = v; },
+            getDestroyed: () => destroyed, assignDestroyedRef: (v) => { destroyed = v; },
+            getSevered: () => severed,     assignSeveredRef: (v) => { severed = v; },
+            getPristine: () => pristineShip, assignPristineRef: (v) => { pristineShip = v; },
+            getChuteStates: () => chuteStates, assignChuteStatesRef: (v) => { chuteStates = v; },
+            getVessels: () => vessels,     assignVesselsRef: (v) => { vessels = v; },
+            getActiveId: () => activeVesselId, assignActiveIdRef: (v) => { activeVesselId = v; },
+            getDebris: () => debris,       assignDebrisRef: (v) => { debris = v; },
+            nextVesselId: () => 'v' + (vesselSeq++),
+            getMainView: () => mainView,
+            assignMainViewRef: (v) => { mainView = v; },
+            getShipCache: () => shipCache,
+            getLastComFuel: () => lastComFuel,
+            setLastComFuel: (v) => { lastComFuel = v; },
+            chuteStateOfFn: (id) => chuteStateOf(id),
+            placeOnSurfaceFn: (d) => placeOnSurface(d),
+            saveMissionFn: () => saveMission(),
+            phys: _phys,
+            toast: (o) => toastQueue.push(o),
+            unlock: (id) => unlock(id),
+            invalidateShipCacheHook: () => invalidateShipCacheLocal(),
+            reconstructVesselView: (v) => reconstructVesselView(v),
+            resetInterp: () => resetInterp(),
+            fixParts: (def) => def,
+        });
+
+        const {
+            invalidateShipCache, rebuildShipCache, shipInfo,
+            bindMainView, makeVessel, vesselHasCapsule, vesselHasEngine,
+            vesselAliveParts, vesselMass, vesselControllable, initPartHP,
+            allDead, checkSeparation, updateDebris, respawnOnGround,
+            setShipDef, archiveCurrentShip,
+            shipPartsSig, findConnectedGroups, sanitizeShipDef, splitVessel,
+            activateVessel, cycleVessel, stageOf, computeStageActions,
+            stagePending, activateNextStage, detachSeveredParts,
+            updateDerelicts, collideVessels, lowestCollisionPointFor,
+            alivePartCount, hasWorkingEngine, hasWorkingCapsule,
+        } = _vessel;
+
+        // ==================== 输入（js/game/input.js）====================
+        const _input = makeInput({
+            rocket, camera, getKeys: () => keys,
+            getPaused: () => paused, setPaused: (v) => { paused = v; },
+            getTimeScaleIdx: () => timeScaleIdx, setTimeScaleIdx: (v) => { timeScaleIdx = v; },
+            getTouchPanelOn: () => touchPanelOn, setTouchPanelOn: (v) => { touchPanelOn = v; },
+            getNetMode: () => netMode, getMyRole: () => myRole,
+            getChuteStates: () => chuteStates,
+            getShipDef: () => shipDef, getDestroyed: () => destroyed,
+            toggleEngine: () => toggleEngine(),
+            cycleTimeScale: (dir) => cycleTimeScale(dir),
+            togglePauseMenu: () => togglePauseMenu(),
+            toggleChute: () => toggleChute(),
+            hasChute: () => hasChute(),
+            activateNextStage: () => activateNextStage(),
+            splitVessel: (axial) => splitVessel(axial),
+            cycleVessel: (dir) => cycleVessel(dir),
+            activateVessel: (id) => activateVessel(id),
+            toggleBgm: () => toggleBgm(),
+            toggleAchievementPanel: () => toggleAchievementPanel(),
+            setFuelRatio: (r) => setFuelRatio(r),
+            drainFuel: (dt) => drainFuel(dt),
+            repackChuteIfLanded: () => repackChuteIfLanded(),
+            isSpectator: () => isSpectator(),
+            toast: (o) => toastQueue.push(o),
+            showCoopInfo: () => showCoopInfo(),
+            showHelp: () => showHelp && showHelp(),
+            touchControlsEl,
+            ZOOM_RATE_PER_SEC, THROTTLE_RATE, THROTTLE_FINE_RATE, ROTATE_SPEED,
+            PLANET_RADIUS_M,
+        });
+
+        const {
+            spectatorAllows, onKeyDown, onKeyUp,
+            applyTouchPanel, toggleTouchPanel,
+            zoomBy, pointerDistance, endPointer,
+        } = _input;
+
+        // ==================== HUD（js/game/hud.js）====================
+        const _hud = makeHud({
+            rocket,
+            getShipDef: () => shipDef, getDestroyed: () => destroyed,
+            getPartHP: () => partHP, getPartTemp: () => partTemp,
+            getSevered: () => severed, getChuteStates: () => chuteStates,
+            getTimeScaleIdx: () => timeScaleIdx,
+            getNetMode: () => netMode, getMyRole: () => myRole,
+            getOnlineCount: () => onlineCount,
+            getActiveId: () => activeVesselId, getVessels: () => vessels,
+            fmtDistance: (m) => fmtDistance(m),
+            chuteStateOf: (id) => chuteStateOf(id),
+            heatLineImpl: (t) => heatLineImpl(t),
+            getPartsBarEl: () => partsBarEl,
+            getStageStackEl: () => stageStackEl,
+            getTimeValueEl: () => timeValueEl,
+            aliveChutes: () => aliveChutes(),
+            alivePartCount: () => alivePartCount(),
+            atmosphereDensity: (h) => atmosphereDensity(h),
+            computeStageActions: () => computeStageActions(),
+            hasWorkingCapsule: () => hasWorkingCapsule(),
+            hasWorkingEngine: () => hasWorkingEngine(),
+            hottestPart: (v) => hottestPart(v),
+            getMainView: () => mainView,
+            getChuteDragNow: () => chuteDragNow,
+            isSpectator: () => isSpectator(),
+            stagePending: (a) => stagePending(a),
+            timeScale: () => timeScale(),
+            getChuteMinDensity: () => CHUTE_MIN_DENSITY,
+        });
+        const {
+            renderTimeBtn, renderStageStack, renderPartsBar,
+            heatLine, chuteHudLine, coopLine,
+        } = _hud;
+
         // ==================== 质量模型（燃料会变轻）====================
         // 总质量 = 空船质量 + 燃料质量
         // 加速度 = 推力 / 总质量
@@ -753,62 +848,19 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 以前这里用页面加载时冻结的 DRY_MASS / FUEL_MASS / FULL_THRUST 三个 const：
         // 发动机烧毁、撞毁、随断船分离之后，飞船照样有满推力、质量也不变 —— 已废除。
         // ==================== 燃料按箱存储 ====================
-        // 每个燃料箱部件自带油量 p.fuel（0~容量）。发动机抽全船所有油箱
-        //（等比消耗，油门手感不变）；分离时各段带走自己格子里的油箱和油——
-        // 上面级没放油箱就没油烧（分级火箭的物理约束，与 KSP 一致）。
-        function tankFuel(p) {
-            return (p.fuel !== undefined) ? p.fuel : (PART_TYPES[p.type] ? PART_TYPES[p.type].fuel : 0);
-        }
-        function aliveTanks() {
-            return shipDef.parts.filter(p => p.type === 'tank' && !destroyed.has(p.id) && !severed.has(p.id));
-        }
-        function totalFuel() {
-            return aliveTanks().reduce((s, p) => s + tankFuel(p), 0);
-        }
-        function totalCap() {
-            return aliveTanks().reduce((s, p) => s + (PART_TYPES[p.type].fuel || 0), 0);
-        }
-        function totalRatio() {
-            const c = totalCap();
-            return c > 0 ? Math.max(0, Math.min(1, totalFuel() / c)) : 0;
-        }
+
+
+
+
+
         // 等比抽取：所有油箱同比例下降（frac = 占总容量的比例）
-        function drainFuel(frac) {
-            for (const p of aliveTanks()) {
-                const t = PART_TYPES[p.type];
-                p.fuel = Math.max(0, tankFuel(p) - frac * t.fuel);
-            }
-        }
-        function setFuelRatio(r) {
-            for (const p of aliveTanks()) {
-                p.fuel = Math.max(0, Math.min(1, r)) * PART_TYPES[p.type].fuel;
-            }
-        }
-        function partsRatio(parts) {
-            let f = 0, c = 0;
-            for (const p of parts) {
-                const t = PART_TYPES[p.type];
-                if (!t || t.fuel <= 0) continue;
-                f += tankFuel(p); c += t.fuel;
-            }
-            return c > 0 ? f / c : 0;
-        }
-        function shipMass() {
-            let m = 0;
-            for (const p of shipDef.parts) {
-                if (destroyed.has(p.id) || severed.has(p.id)) continue;
-                const t = PART_TYPES[p.type];
-                if (!t) continue;
-                m += t.mass + tankFuel(p);
-            }
-            return m;
-        }
+
+
+
+
 
         // 当前实际加速度（已经算上油门和质量）
-        function thrustAccel(throttle) {
-            const m = shipMass();
-            return m > 0 ? shipInfo().thrust * Math.max(0, Math.min(1, throttle)) / m : 0;
-        }
+
 
         let fuelMsgTimer = 0;           // 在空中按 +/- 时的提示，显示 2 秒
 
@@ -873,212 +925,34 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         let partTemp = {};
         let heatWrecked = 0;             // 这一趟烧毁了几个
 
-        function initPartTemp() {
-            const t = {};
-            for (const p of shipDef.parts) t[p.id] = AMBIENT_TEMP;
-            return t;
-        }
+
         partTemp = initPartTemp();
 
-        // 冲击加热：算每个部件"迎着气流"的程度（0~1）
-        // 迎风面 = 部件中心相对飞船质心、在速度反方向上的投影
-        // 迎风程度：部件在速度方向上越靠前，受热越多（同样支持任意船体）
-        function partWindExposure(p, v) {
-            v = v || mainView;
-            const t = PART_TYPES[p.type];
-            if (!t) return 0;
-            const P = PART_PX;
-            const spec = v.spec;
-            const cx = (p.x + t.w / 2 - spec.centerX) * P - spec.com.x;
-            const cy = (spec.box.maxY - (p.y + t.h / 2)) * P - spec.com.y;
-            const a = (v.angle - 90) * Math.PI / 180;
-            const wx = cx * Math.cos(a) - cy * Math.sin(a);
-            const wy = cx * Math.sin(a) + cy * Math.cos(a);
-            const sp = Math.hypot(v.vx, v.vy);
-            if (sp < 1) return 0;
-            const ux = v.vx / sp, uy = v.vy / sp;
-            const proj = (wx * ux + wy * uy);
-            const half = Math.max(spec.width, spec.height) / 2 || 1;
-            return Math.max(0, Math.min(1, 0.5 + proj / (half * 2)));
-        }
 
-        // 每帧更新温度
-        // 再入加热：对任意船体都适用
-        function updateHeat(dt, v) {
-            v = v || mainView;
-            const dens = atmosphereDensity(v.x, v.y);
-            const sp = Math.hypot(v.vx, v.vy);
 
-            // 必须「朝地面冲」才算再入加热 —— 否则垂直起飞也会被当成再入
-            const rx = v.x - planet.x, ry = v.y - planet.y;
-            const r = Math.hypot(rx, ry) || 1;
-            const radialSpeed = (v.vx * rx + v.vy * ry) / r;
-            const divingIn = radialSpeed < -20;
 
-            const hot = dens > 0.01 && sp > REENTRY_SPEED && divingIn;
-            if (v.isMain && dens > 0.05 && sp > 400 && divingIn) unlock('meteor');
-            let blew = 0;
-
-            for (const p of v.def.parts) {
-                if (v.dead.has(p.id)) continue;
-                if (hot) {
-                    const expo = partWindExposure(p, v);
-                    const over = sp - REENTRY_SPEED;
-                    // 系数 3e-4：1500 m/s 再入时约 147 °/s，燃料箱(260°C)撑约 1.7 秒，
-                    // 返回舱(900°C)能撑到最后 —— 和 README 里说的「燃料箱最先烧穿」一致。
-                    const rate = over * over * 3e-4 * dens * (0.25 + expo * 1.6);
-                    v.temp[p.id] += rate * dt;
-                } else {
-                    const d = v.temp[p.id] - AMBIENT_TEMP;
-                    if (d > 0) v.temp[p.id] -= Math.min(d, HEAT_COOL_RATE * dt);
-                }
-                const limit = HEAT_LIMIT[p.type] || 800;
-                if (v.temp[p.id] >= limit) {
-                    v.dead.add(p.id);
-                    blowUpPart(p, v);
-                    invalidateShipCache();
-                    blew++;
-                }
-            }
-            // 主船才有成就和提示，残骸静默烧毁
-            if (blew > 0 && v.isMain) {
-                heatWrecked += blew;
-                unlock('burned_up');
-                checkSeparation();
-                const others = v.def.parts.filter(p => p.type !== 'capsule');
-                if (others.length > 0 &&
-                    others.every(p => v.dead.has(p.id)) &&
-                    hasWorkingCapsule()) {
-                    unlock('capsule_survives');
-                }
-                toastQueue.push({
-                    title: '再 入 警 报',
-                    name: blew + ' 个部件因高温解体',
-                    desc: '还有 ' + alivePartCount() + ' / ' + v.def.parts.length + ' 个部件完好',
-                });
-            }
-            return blew;
-        }
 
         // 最热的那个部件（用于 HUD 显示）
-        function hottestPart() {
-            let best = null, bestT = -1;
-            for (const p of shipDef.parts) {
-                if (destroyed.has(p.id)) continue;
-                const t = partTemp[p.id] || 0;
-                if (t > bestT) { bestT = t; best = p; }
-            }
-            if (!best) return null;
-            return { part: best, temp: bestT, limit: HEAT_LIMIT[best.type] || 800 };
-        }
 
-        // HUD 上那行大气状态文字
-        // 大气状态文字。
-        // 大气改成指数衰减后，不再有「内 / 外」这种硬边界 ——
-        // 所以改成显示**密度等级**，玩家能看到阻力是渐渐消失的。
-        function atmoStatusText() {
-            const alt = surfaceAltitudePx();   // 量到船底，和 HUD 一致
-            const d = atmosphereDensity(rocket.x, rocket.y);
-            const pct = d * 100;
-            const altKm = (alt * DIST_M_PER_PX / 1000);
 
-            if (d <= 0.0005) return '真空（无阻力）🌌';
 
-            // 按密度给个直观的描述
-            let label;
-            if (pct >= 70) label = '稠密';
-            else if (pct >= 30) label = '稀薄';
-            else if (pct >= 8) label = '很稀薄';
-            else if (pct >= 2) label = '接近真空';
-            else label = '几乎真空';
-
-            return `大气 ${label}（密度 ${pct < 1 ? pct.toFixed(1) : Math.round(pct)}%，高度 ${altKm < 10 ? altKm.toFixed(1) : Math.round(altKm)} km）`;
-        }
 
         // 时间倍率按钮的显示
         const timeValueEl = document.getElementById('time-value');
         const timeDownEl = document.getElementById('time-down');
         const timeUpEl = document.getElementById('time-up');
-        let timeBtnCache = '';
 
-        function renderTimeBtn() {
-            if (!timeValueEl) return;
-            const s = timeScale();
-            const label = s + 'x';
-            if (label === timeBtnCache) return;
-            timeBtnCache = label;
-            timeValueEl.innerText = label;
-            timeValueEl.className = s >= 100 ? 'ultra' : (s > 1 ? 'fast' : '');
-        }
+
         if (timeDownEl) timeDownEl.addEventListener('click', () => cycleTimeScale(-1));
         if (timeUpEl) timeUpEl.addEventListener('click', () => cycleTimeScale(1));
 
-        // ==================== 分级堆栈面板 ====================
-        // 每帧比对签名，只有分级状态变化才重建 DOM。
-        // 显示：自底向上，最下面一行 = 下一次按空格将激活的分级。
-        let stageStackSig = '';
-        function renderStageStack() {
-            if (!stageStackEl) return;
-            const acts = computeStageActions();
-            const sig = acts.map(a => a.stage + a.kind[0] + (stagePending(a) ? '1' : '0')).join(',');
-            if (sig === stageStackSig) return;
-            stageStackSig = sig;
-            const stages = [];
-            for (const a of acts) (stages[a.stage] = stages[a.stage] || []).push(a);
-            let html = '';
-            for (let i = stages.length - 1; i >= 0; i--) {
-                const items = stages[i] || [];
-                const pending = items.some(stagePending);
-                const tags = items.map(a => a.kind === 'sever' ? '分' : '伞').join('+');
-                html += '<div class="stg' + (pending ? ' next' : ' done') + '">'
-                    + '<span class="stg-n">' + (i + 1) + '</span><span>' + tags + '</span></div>';
-            }
-            stageStackEl.innerHTML = html;
-        }
+
 
         // 顶部「本航天器还剩什么零件」
         const partsBarEl = document.getElementById('parts-bar');
         const stageStackEl = document.getElementById('stage-stack');
-        let partsBarCache = '';
 
-        function renderPartsBar() {
-            if (!partsBarEl) return;
-            const v = mainView;
-            if (!v) return;
 
-            const total = v.def.parts.length;
-            const alive = alivePartCount();
-            let html = '';
-
-            for (const p of v.def.parts) {
-                const t = PART_TYPES[p.type];
-                if (!t) continue;
-                const dead = v.dead.has(p.id);
-                const hp = v.hp[p.id] || 0;
-                const hpMax = PART_HP[p.type] || 100;
-                const ratio = Math.max(0, Math.min(1, hp / hpMax));
-                const temp = v.temp[p.id] || 0;
-                const limit = HEAT_LIMIT[p.type] || 800;
-                const burning = !dead && temp > limit * 0.6;
-
-                let cls = 'ok';
-                if (dead) cls = 'gone';
-                else if (burning) cls = 'hot';
-                else if (ratio < 0.6) cls = 'hurt';
-
-                const hpTxt = dead ? '' : '<span class="hp">' + Math.round(ratio * 100) + '%</span>';
-                html += '<span class="p ' + cls + '"><span class="dot"></span>' + t.name + hpTxt + '</span>';
-            }
-
-            html += '<span class="summary">' + alive + '/' + total;
-            if (!hasWorkingCapsule()) html += ' <span class="warn">无控制舱</span>';
-            else if (!hasWorkingEngine()) html += ' <span class="warn">无发动机</span>';
-            html += '</span>';
-
-            if (html === partsBarCache) return;
-            partsBarCache = html;
-            partsBarEl.innerHTML = html;
-        }
 
 
         // 当前飞船所在位置的大气密度
@@ -1086,13 +960,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             return atmosphereDensity(rocket.x, rocket.y);
         }
         // HUD 上那行再入温度提示
-        function heatLine() {
-            const h = hottestPart();
-            if (!h || h.temp < AMBIENT_TEMP + 30) return '';
-            const pct = Math.round(h.temp / h.limit * 100);
-            const t = PART_TYPES[h.part.type];
-            return `  🔥 ${t ? t.name : '部件'} ${Math.round(h.temp)}°C / ${h.limit}°C（${pct}%）`;
-        }
+
 
         // 是否算「已在太空」：密度低到可以忽略（不再用硬边界）
         function inSpace() {
@@ -1117,34 +985,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         let mainView = null;   // 在初始化时建立
 
         // 建立「玩家船」的统一视图（字段和残骸一一对应）
-        function bindMainView() {
-            mainView = {
-                id: 'v0',
-                isMain: true,
-                get x() { return rocket.x; }, set x(v) { rocket.x = v; },
-                get y() { return rocket.y; }, set y(v) { rocket.y = v; },
-                get vx() { return rocket.vx; }, set vx(v) { rocket.vx = v; },
-                get vy() { return rocket.vy; }, set vy(v) { rocket.vy = v; },
-                get angle() { return rocket.angle; }, set angle(v) { rocket.angle = v; },
-                get fuel() { return rocket.fuel; }, set fuel(v) { rocket.fuel = v; },
-                get state() { return rocket.state; }, set state(v) { rocket.state = v; },
-                get throttle() { return rocket.throttle; }, set throttle(v) { rocket.throttle = v; },
-                get landed() { return rocket.landed; }, set landed(v) { rocket.landed = v; },
-                get heat() { return rocket.heat; }, set heat(v) { rocket.heat = v; },
-                // 这些直接引用同一个对象，改一边就是改两边
-                get def() { return shipDef; }, set def(v) { shipDef = v; },
-                get spec() { return SPEC; }, set spec(v) { SPEC = v; },
-                get hp() { return partHP; }, set hp(v) { partHP = v; },
-                get temp() { return partTemp; }, set temp(v) { partTemp = v; },
-                get dead() { return destroyed; }, set dead(v) { destroyed = v; },
-                // 兼容别名：与 makeVessel 的残骸对象用同一套字段名
-                // （vesselMass 等通用函数读 v.destroyed / v.partHP / v.partTemp，
-                //   别让「主视图」和「残骸」的字段名分叉 —— 曾经因此炸过）
-                get partHP() { return partHP; },
-                get partTemp() { return partTemp; },
-                get destroyed() { return destroyed; },
-            };
-        }
+
 
         // 给残骸建一个同样形状的对象（用在 makeVessel 里）
         // 残骸有自己的 hp/temp/dead，和被毁后剩下的部件
@@ -1158,73 +999,26 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         let vessels = [];
         let activeVesselId = null;
 
-        function makeVessel(parts, x, y, vx, vy, angle, fuel) {
-            const def = { version: 1, name: '', parts: parts };
-            const spec = shipSpec(def);
-            return {
-                id: 'v' + (vesselSeq++),
-                def: def,
-                spec: spec,
-                x: x, y: y, vx: vx, vy: vy, angle: angle,
-                fuel: fuel,
-                throttle: 1,
-                state: 'idle',
-                landed: false,
-                heat: 0,
-                spin: 0,              // 角速度（°/s）：分离/撞击带来的翻滚
-                chutes: {},           // 这艘船的伞状态（部件id → packed/open/cut）
-                // 注意：下面三个用「短名字」hp/temp/dead，
-                // 和主船视图（mainView）保持同一套字段名，
-                // 这样物理代码不需要区分「这是玩家船还是残骸」。
-                hp: (function () { const h = {}; for (const p of parts) h[p.id] = PART_HP[p.type] || 100; return h; })(),
-                temp: (function () { const t = {}; for (const p of parts) t[p.id] = AMBIENT_TEMP; return t; })(),
-                dead: new Set(),
-                // 兼容老代码用的名字
-                get partHP() { return this.hp; },
-                get partTemp() { return this.temp; },
-                get destroyed() { return this.dead; },
-            };
-        }
+
         let vesselSeq = 1;
 
         // 这艘船还有控制舱吗
-        function vesselHasCapsule(v) {
-            return v.def.parts.some(p => p.type === 'capsule' && !v.destroyed.has(p.id));
-        }
+
         // 这艘船还有发动机吗
-        function vesselHasEngine(v) {
-            return v.def.parts.some(p => p.type === 'engine' && !v.destroyed.has(p.id));
-        }
+
         // 这艘船的存活部件数
-        function vesselAliveParts(v) {
-            return v.def.parts.filter(p => !v.destroyed.has(p.id)).length;
-        }
+
         // 这艘船当前的质量
-        function vesselMass(v) {
-            let dry = 0, cap = 0, thrust = 0;
-            for (const p of v.def.parts) {
-                if (v.destroyed.has(p.id)) continue;
-                const t = PART_TYPES[p.type];
-                if (!t) continue;
-                dry += t.mass; cap += t.fuel; thrust += t.thrust;
-            }
-            return { dry, cap, thrust, total: dry + cap * v.fuel };
-        }
+
         // 这艘船能不能被操控
-        function vesselControllable(v) {
-            return v && vesselHasCapsule(v) && !v.landed ? true : (v ? vesselHasCapsule(v) : false);
-        }
+
 
         let wreckedCount = 0;         // 这一趟撞炸了几个部件
         let shipTotalLoss = false;    // 是否已经弹过「任务失败」（全毁只弹一次）
         let debris = [];              // 爆炸碎片（纯视觉）
 
         // 给每个部件建一份耐久表（和 shipDef.parts 一一对应）
-        function initPartHP() {
-            const hp = {};
-            for (const p of shipDef.parts) hp[p.id] = PART_HP[p.type] || 80;
-            return hp;
-        }
+
         let partHP = initPartHP();
         let destroyed = new Set();    // 已经炸掉的部件 id
         let severed = new Set();      // 已被分离器切断的部件 id：还活着还画着，
@@ -1236,274 +1030,35 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         let impactCooldown = 0;
         let impactBudget = {};       // 本次着陆每个部件最多掉多少血
 
-        function resetImpactBudget() {
-            impactBudget = {};
-            for (const p of shipDef.parts) impactBudget[p.id] = 0;
-            // 现在撞击伤害实际用的是「每艘船自己的」_impactBudget / _impactCooldown
-            // （见 applyImpact）。上面这个旧的 impactBudget 已经没人用了，
-            // 所以这里必须把统一视图那份也清掉 ——
-            // 否则配额一辈子不清零，攒满之后部件就永久免疫，船又撞不坏了。
-            if (mainView) {
-                mainView._impactBudget = {};
-                mainView._impactCooldown = 0;
-            }
-        }
+
         resetImpactBudget();
 
-        // 撞击时，每个部件离「撞到地面的那个点」有多近（0 = 最远，1 = 正撞）
-        // v 可以是玩家船（mainView）也可以是任何一艘残骸 —— 同一套算法。
-        function impactExposure(p, v) {
-            v = v || mainView;
-            const t = PART_TYPES[p.type];
-            if (!t) return 1;
-            const P = PART_PX;
-            const spec = v.spec;
-            const cx = (p.x + t.w / 2 - spec.centerX) * P - spec.com.x;
-            const cy = (spec.box.maxY - (p.y + t.h / 2)) * P - spec.com.y;
-            const a = (v.angle - 90) * Math.PI / 180;
-            const wx = v.x + cx * Math.cos(a) - cy * Math.sin(a);
-            const wy = v.y + cx * Math.sin(a) + cy * Math.cos(a);
-            const dx = planet.x - v.x, dy = planet.y - v.y;
-            const len = Math.hypot(dx, dy) || 1;
-            const ux = dx / len, uy = dy / len;
-            const proj = (wx - v.x) * ux + (wy - v.y) * uy;
-            const reach = Math.max(spec.width, spec.height) / 2 || 1;
-            return Math.max(0, Math.min(1, 0.5 + proj / (reach * 2)));
-        }
+
 
         // 撞击伤害：对任意船体都适用（玩家船 v=mainView，残骸 v=那个残骸）
-        function applyImpact(speed, v) {
-            v = v || mainView;
-            if (speed < DAMAGE_SPEED) return 0;
-            // 冷却按「每艘船」各算各的
-            if (!v._impactCooldown) v._impactCooldown = 0;
-            if (v._impactCooldown > 0) return 0;
-            v._impactCooldown = 0.35;
 
-            const over = speed - DAMAGE_SPEED;
-            const dmg = over * 0.18;
-            if (!v._impactBudget) v._impactBudget = {};
-
-            let blew = 0;
-            let instantKillId = null;
-            if (speed > DESTROY_SPEED) {
-                let best = null, bestExpo = -1;
-                for (const p of v.def.parts) {
-                    if (v.dead.has(p.id)) continue;
-                    const e = impactExposure(p, v);
-                    if (e > bestExpo) { bestExpo = e; best = p; }
-                }
-                if (best) instantKillId = best.id;
-            }
-
-            for (const p of v.def.parts) {
-                if (v.dead.has(p.id)) continue;
-                const expo = impactExposure(p, v);
-                const share = 0.15 + expo * 1.7;
-                const room = Math.max(0, (PART_HP[p.type] || 100) * 2.5 - (v._impactBudget[p.id] || 0));
-                const real = Math.min(dmg * share, room);
-                v._impactBudget[p.id] = (v._impactBudget[p.id] || 0) + real;
-                v.hp[p.id] -= real;
-                if (p.id === instantKillId || v.hp[p.id] <= 0) {
-                    v.dead.add(p.id);
-                    blowUpPart(p, v);
-                    invalidateShipCache();
-                    blew++;
-                }
-            }
-            if (v.isMain && blew > 0) wreckedCount += blew;
-            // 非主船的残骸：撞击带来随机翻滚（主船姿态由玩家控制，不在此干预）
-            if (!v.isMain) {
-                v.spin = Math.max(-360, Math.min(360, (v.spin || 0) + (Math.random() - 0.5) * speed * 0.06));
-            }
-            return blew;
-        }
 
         // 炸毁 ∪ 切断：两者都不再把部件粘在一起（分离器切断用）
-        function allDead() { return new Set([...destroyed, ...severed]); }
+
 
         // 炸完之后检查：船是不是断成几截了（axial=true 走分级轴向冲量）
-        function checkSeparation(axial) {
-            if (findConnectedGroups(shipDef.parts, allDead()).length > 1) {
-                splitVessel(axial);
-                if (vessels.length >= 3) unlock('derelict_keeper');
-            }
-        }
+
 
         // 爆炸：生成碎片；燃料箱炸了还会把里面的油一起烧掉
-        function blowUpPart(p, v) {
-            v = v || mainView;
-            const t = PART_TYPES[p.type];
-            if (!t) return;
 
-            // 燃料按箱存储：油箱被炸 = 它的油跟着箱子一起没了
-            // （按箱独立，旧版「全船共享一个燃料池 + 按份额扣油」的结构已废除）。
-            if (t.fuel > 0 && tankFuel(p) > 0) {
-                if (v.isMain) {
-                    toastQueue.push({
-                        title: '燃 料 损 失',
-                        name: `燃料箱炸了，损失 ${Math.round(tankFuel(p))} 单位油`,
-                        desc: '其余油箱的燃料不受影响',
-                    });
-                    rocket.fuel = totalRatio();   // 镜像
-                }
-            }
-            // 碎片从「肇事船」的部件位置喷出：旧实现硬用主船的 SPEC/rocket，
-            // 残骸烧毁/撞毁时碎片会凭空出现在玩家船身上。
-            const P = PART_PX;
-            const cx = (p.x + t.w / 2 - v.spec.centerX) * P;
-            const cy = (v.spec.box.maxY - (p.y + t.h / 2)) * P;
-            const da = (v.angle - 90) * Math.PI / 180;
-            const rx = cx - v.spec.com.x, ry = cy - v.spec.com.y;
-            const world = {
-                x: v.x + rx * Math.cos(da) - ry * Math.sin(da),
-                y: v.y + rx * Math.sin(da) + ry * Math.cos(da),
-            };
-            for (let i = 0; i < 14; i++) {
-                const ang = Math.random() * Math.PI * 2;
-                const sp = 40 + Math.random() * 160;
-                debris.push({
-                    x: world.x, y: world.y,
-                    vx: v.vx + Math.cos(ang) * sp,
-                    vy: v.vy + Math.sin(ang) * sp,
-                    life: 1.6 + Math.random() * 1.4,
-                    size: 1.5 + Math.random() * 2.5,
-                    color: t.body,
-                });
-            }
-        }
 
         // 碎片淡出
-        function updateDebris(dt) {
-            for (let i = debris.length - 1; i >= 0; i--) {
-                const d = debris[i];
-                d.life -= dt;
-                if (d.life <= 0) { debris.splice(i, 1); continue; }
-                d.x += d.vx * dt;
-                d.y += d.vy * dt;
-                const g = gravityAt(d.x, d.y);
-                d.vx += g.ax * dt;
-                d.vy += g.ay * dt;
-            }
-            if (debris.length > 400) debris.splice(0, debris.length - 400);
-        }
+
 
         // 这一局开局时用的飞船（重置时回到它，而不是重新读 localStorage）
         let pristineShip = JSON.parse(JSON.stringify(shipDef));
 
         // 重置：把飞船放回地面，恢复燃料和部件（飞丢了、炸惨了、卡住了都能用）
-        function respawnOnGround() {
-            // 清掉所有失控航天器
-            vessels = vessels.filter(v => v.id === activeVesselId);
-            // 修好所有部件
-            destroyed.clear();
-            severed.clear();
-            chuteStates = {};   // 伞全部重新包好
-            partHP = initPartHP();
-            partTemp = initPartTemp();
-            debris = [];
-            wreckedCount = 0; heatWrecked = 0;
-            resetImpactBudget();
-            impactCooldown = 0;
-            // 还原飞船定义（分离后 shipDef 可能被截断了）
-            // 注意：这里要用「这一局开局时的船」，不能重新读 localStorage ——
-            // 否则玩家在造船厂造的船会被默认船覆盖掉。
-            shipDef = JSON.parse(JSON.stringify(pristineShip));
-            SPEC = shipSpec(shipDef);
-            invalidateShipCache();
-            const main = vessels.find(v => v.id === activeVesselId);
-            if (main) { main.def = shipDef; main.spec = SPEC; }
-            // 满油落地（pristine 的油箱本身是满的，这里显式归位）
-            for (const p of shipDef.parts) {
-                const t = PART_TYPES[p.type];
-                if (t && t.fuel > 0) p.fuel = t.fuel;
-            }
-            lastComFuel = -1;
-            rocket.throttle = 1;
-            rocket.state = 'idle';
-            rocket.angle = 90;
-            rocket.vx = 0; rocket.vy = 0;
-            rocket.heat = 0;
-            stats.escapedFar = false;
-            placeOnSurface();
-            resetInterp();   // 重开是传送：插值状态归位
-            if (main) {
-                main.x = rocket.x; main.y = rocket.y;
-                main.vx = 0; main.vy = 0; main.landed = true;
-                main.fuel = 1; main.destroyed = destroyed;
-            }
-            toastQueue.push({
-                title: '重 新 开 始',
-                name: '飞船已修复并放回地面',
-                desc: '燃料满格，部件全好',
-            });
-            saveMission();   // 把「修好的新一局」写进本地任务存档
-        }
 
-        // ==================== 换船唯一入口 ====================
-        // 不管新船来自本地、任务存档还是服务器，都必须走这一个函数换：
-        // shipDef / SPEC / 血量表 / 温度表 / 已毁集合 / 撞击配额 要一起重建。
-        // 少换任何一个，就会出现「旧船碰撞箱 + 新船部件」的缝合船：
-        // 部件血量查不到 id 变 NaN（撞击永远免疫）、渲染错位、质心错、开局即毁。
-        function setShipDef(def, opts) {
-            shipDef = def;
-            pristineShip = JSON.parse(JSON.stringify(def));   // 重置（R）时回到这艘
-            SPEC = shipSpec(shipDef);
-            destroyed = new Set();
-            severed.clear();   // 新船没有已切断的分离器
-            chuteStates = {};  // 新船的伞全部包好
-            for (const p of shipDef.parts) {
-                const t = PART_TYPES[p.type];
-                if (t && t.fuel > 0) p.fuel = t.fuel;   // 新船油箱满油
-            }
-            partHP = initPartHP();
-            partTemp = initPartTemp();
-            invalidateShipCache();
-            resetImpactBudget();
-            rocket.fuel = 1;
-            lastComFuel = -1;   // 换船后质心必须重算
-            rocket.throttle = 1;
-            rocket.state = 'idle';
-            rocket.angle = 90;   // 新发射的船竖直立在发射台（别继承上一艘的姿态）
-            placeOnSurface(opts && opts.offsetDeg);
-            resetInterp();
-        }
 
-        // ==================== 多船共存：旧船归档 ====================
-        // 换船发射时不再覆盖旧船 —— 把当前主船整体物化成世界里的一艘
-        // 可接管船（原位保留：在飞就继续飞，着陆就停在原地）。
-        const SHIP_CAP = 8;   // 世界并存船只上限（含当前操控的）
-        function archiveCurrentShip() {
-            const others = vessels.filter(v => v.id !== activeVesselId);
-            if (others.length >= SHIP_CAP - 1) {
-                const retired = others.find(v => v.landed) || others[0];
-                if (!retired) return false;
-                vessels = vessels.filter(v => v !== retired);
-                toastQueue.push({
-                    title: '船 舶 退 役',
-                    name: (retired.def.name || '最老的一艘船') + ' 已移出世界',
-                    desc: '世界最多保留 ' + SHIP_CAP + ' 艘船',
-                });
-            }
-            const old = makeVessel(shipDef.parts, rocket.x, rocket.y,
-                                   rocket.vx, rocket.vy, rocket.angle, rocket.fuel);
-            old.hp = partHP;
-            old.temp = partTemp;
-            old.dead = destroyed;
-            old.def = shipDef;
-            old.spec = SPEC;
-            old.def.name = shipDef.name || '旧船';
-            old.throttle = rocket.throttle;
-            old.state = rocket.state === 'firing' ? 'idle' : rocket.state;
-            old.landed = rocket.landed;
-            old.heat = rocket.heat || 0;
-            old._impactCooldown = 0;
-            old._impactBudget = {};
-            old.chutes = chuteStates;   // 伞状态跟着船走
-            const idx = vessels.indexOf(mainView);
-            if (idx >= 0) vessels[idx] = old; else vessels.push(old);
-            return true;
-        }
+
+
+
 
         // ==================== 本局任务自动存档 ====================
         // 目的：把「当前飞船（含已炸掉的部件、耐久、分离出的残骸、位置）」存到浏览器本地。
@@ -1515,9 +1070,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         let lastMissionSave = 0;
 
         // 船的类型签名：只看部件种类，不看位置/耐久。换了一艘不同搭配的船就作废旧任务。
-        function shipPartsSig(parts) {
-            return JSON.stringify((parts || []).map(p => p && p.type).sort());
-        }
+
 
         function saveMission() {
             try {
@@ -1608,523 +1161,33 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             } catch (e) { return false; }
         }
 
-        // ==================== 分离 ====================
-        // 中间炸断了，船就断成两截（甚至更多）。
-        // 用「并查集」找出哪些部件还连在一起 —— 挨着的算同一截。
-        function findConnectedGroups(parts, destroyed) {
-            const alive = parts.filter(p => !destroyed.has(p.id));
-            const parent = {};
-            for (const p of alive) parent[p.id] = p.id;
-            function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
-            function union(a, b) { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb; }
 
-            // 两个部件的格子区域是否相邻（含重叠）
-            function touching(a, b) {
-                const ta = PART_TYPES[a.type], tb = PART_TYPES[b.type];
-                if (!ta || !tb) return false;
-                const aL = a.x, aR = a.x + ta.w, aB = a.y, aT = a.y + ta.h;
-                const bL = b.x, bR = b.x + tb.w, bB = b.y, bT = b.y + tb.h;
-                // 允许 1 格容差（斜对角也算连着）
-                return aL <= bR + 1 && aR >= bL - 1 && aB <= bT + 1 && aT >= bB - 1;
-            }
 
-            for (let i = 0; i < alive.length; i++) {
-                for (let j = i + 1; j < alive.length; j++) {
-                    if (touching(alive[i], alive[j])) union(alive[i].id, alive[j].id);
-                }
-            }
-            const groups = {};
-            for (const p of alive) {
-                const r = find(p.id);
-                (groups[r] = groups[r] || []).push(p);
-            }
-            return Object.values(groups);
-        }
 
-        // ==================== 载入过滤：悬空零件 ====================
-        // 造船厂有「必须相邻」的放置规则，但旧存档/手改数据可能带着悬空零件
-        //（发射时整船是一个刚体，悬空件跟着飞，视觉上就是「浮空零件」）。
-        // 载入时只保留一个连通组：优先保留含控制舱的组，否则保留最大的组。
-        function sanitizeShipDef(def) {
-            if (!def || !Array.isArray(def.parts) || def.parts.length === 0) return { def, dropped: 0 };
-            const groups = findConnectedGroups(def.parts, new Set());
-            if (groups.length <= 1) return { def, dropped: 0 };
-            let best = groups[0];
-            for (const g of groups) {
-                const bestCap = best.some(p => p.type === 'capsule');
-                const gCap = g.some(p => p.type === 'capsule');
-                if (gCap && !bestCap) best = g;
-                else if (gCap === bestCap && g.length > best.length) best = g;
-            }
-            return { def: { version: def.version, name: def.name, parts: best },
-                     dropped: def.parts.length - best.length };
-        }
 
-        // 把当前飞船按「还连在一起的部件」拆成若干航天器
-        // 返回新产生的那些（不含仍然操控中的那艘）
-        function splitVessel(axial) {
-            const groups = findConnectedGroups(shipDef.parts, allDead());
-            // 先捕获被切断部件的对象引用（此刻 shipDef 里还有它们；
-            // 主分支重设 shipDef 后就只能靠这里的引用找回）
-            const severedParts = shipDef.parts.filter(p => severed.has(p.id));
-            if (groups.length <= 1) return [];
 
-            // 挑出有控制舱的那组当主角；没有就挑最大的那组
-            let mainIdx = groups.findIndex(g => g.some(p => p.type === 'capsule'));
-            if (mainIdx < 0) {
-                let best = 0;
-                groups.forEach((g, i) => { if (g.length > groups[best].length) best = i; });
-                mainIdx = best;
-            }
 
-            const born = [];
-            // 主段会在循环中途替换 SPEC、挪动 rocket，先存住「分离前整船」的
-            // 质心 / 中轴 / 底面 / 原点，给摆放公式用
-            const prevCom = { x: SPEC.com.x, y: SPEC.com.y };
-            const oldCx = SPEC.centerX;
-            const oldMaxY = SPEC.box.maxY;
-            const originX = rocket.x, originY = rocket.y;
-            groups.forEach((g, i) => {
-                if (i === mainIdx) {
-                    // 主控那截：留在 rocket 里继续用
-                    shipDef = { version: 1, name: shipDef.name, parts: g };
-                    SPEC = shipSpec(shipDef);
-                    invalidateShipCache();
-                    // 锚点跟着新质心挪，主段部件才不会跳位（推导同下方 born 分支）
-                    {
-                        const dXm = (SPEC.centerX - oldCx) * PART_PX;
-                        const dYm = (oldMaxY - SPEC.box.maxY) * PART_PX;
-                        const oXm = SPEC.com.x - prevCom.x + dXm;
-                        const oYm = SPEC.com.y - prevCom.y + dYm;
-                        const am = (rocket.angle - 90) * Math.PI / 180;
-                        rocket.x += oXm * Math.cos(am) - oYm * Math.sin(am);
-                        rocket.y += oXm * Math.sin(am) + oYm * Math.cos(am);
-                    }
-                    // 燃料按箱存储：分离后各截带走自己格子里的油箱和油，
-                    // 无需重新归一（per-tank 模型天然正确）。
-                    // 同步更新登记在 vessels 里的主船记录
-                    for (const v of vessels) {
-                        if (v.id === activeVesselId) {
-                            v.def = shipDef;
-                            v.spec = SPEC;
-                        }
-                    }
-                    return;
-                }
-                // 其它截：变成失控的航天器。
-                // 摆放公式：要求分离瞬间每个部件的世界位置不变 ——
-                //   v + R(l' - com2) = origin + R(l - prevCom)，其中 l' = l - (Δx,Δy)，
-                //   Δx = (cx新 - cx老)·P，Δy = (maxY老 - maxY新)·P（同一部件在两套
-                //   本地坐标里的差，对整组恒定）。解出
-                //   v = origin + R( com2 - prevCom + (Δx, Δy) )。
-                // 旧实现只算了水平 offX、offY 算了没用，各截全叠在主段原点附近。
-                const spec = shipSpec({ version: 1, parts: g });
-                const dX = (spec.centerX - oldCx) * PART_PX;
-                const dY = (oldMaxY - spec.box.maxY) * PART_PX;
-                const offX = spec.com.x - prevCom.x + dX;
-                const offY = spec.com.y - prevCom.y + dY;
-                const a = (rocket.angle - 90) * Math.PI / 180;
-                const wx = originX + offX * Math.cos(a) - offY * Math.sin(a);
-                const wy = originY + offX * Math.sin(a) + offY * Math.cos(a);
-                const v = makeVessel(g, wx, wy, rocket.vx, rocket.vy, rocket.angle, partsRatio(g));
-                // 带伤分离：血量/温度从主船表按 id 切过去（旧实现满血复活）
-                for (const p of g) {
-                    if (partHP[p.id] !== undefined) v.hp[p.id] = partHP[p.id];
-                    if (partTemp[p.id] !== undefined) v.temp[p.id] = partTemp[p.id];
-                }
-                v.def.name = '残骸 ' + v.id.slice(1);
-                v.spin = (Math.random() - 0.5) * 40;   // 爆炸冲量 → 随机翻滚
-                // 伞状态跟着部件走到对应截
-                for (const p of g) {
-                    if (chuteStates[p.id] !== undefined) v.chutes[p.id] = chuteStates[p.id];
-                }
-                vessels.push(v);
-                born.push(v);
-            });
 
-            // 分离本身给两边一点推开的力
-            if (axial) {
-                // 分离器分级：沿船体轴向确定性分离——下级向船尾抛出，主机反冲。
-                // 轴向冲量是分级手感的灵魂：干净、可控、不翻滚。
-                const a = (rocket.angle - 90) * Math.PI / 180;
-                const downX = -Math.sin(a), downY = Math.cos(a);
-                rocket.vx -= downX * 3;
-                rocket.vy -= downY * 3;
-                for (const v of born) {
-                    v.vx += downX * 12;
-                    v.vy += downY * 12;
-                    v.spin = (Math.random() - 0.5) * 15;
-                }
-            } else {
-                const push = 30;
-                rocket.vx += (Math.random() - 0.5) * push;
-                rocket.vy += (Math.random() - 0.5) * push;
-                for (const v of born) {
-                    v.vx -= (Math.random() - 0.5) * push;
-                    v.vy -= (Math.random() - 0.5) * push;
-                }
-            }
-
-            toastQueue.push({
-                title: '结 构 分 离',
-                name: '飞船断成 ' + groups.length + ' 截',
-                desc: born.length + ' 截失控，只有带控制舱的那截能操控',
-            });
-            // severed（分离器切断）的部件不在任何组里——重新挂到相邻的 born 截，
-            // 并带走自己的伞状态。分离器本体跟着被抛的那一级走。
-            const orphans = severedParts;
-            for (const op of orphans) {
-                const ot = PART_TYPES[op.type];
-                const home = born.find(v => v.def.parts.some(q => {
-                    const qt = PART_TYPES[q.type];
-                    return op.x <= q.x + qt.w + 1 && op.x + ot.w >= q.x - 1 &&
-                           op.y <= q.y + qt.h + 1 && op.y + ot.h >= q.y - 1;
-                })) || born[0];
-                if (home) {
-                    home.def.parts.push(op);
-                    home.spec = shipSpec(home.def);
-                    home.hp[op.id] = home.hp[op.id] || (PART_HP[op.type] || 80);
-                    home.temp[op.id] = home.temp[op.id] || AMBIENT_TEMP;
-                    if (chuteStates[op.id] !== undefined) home.chutes[op.id] = chuteStates[op.id];
-                }
-                severed.delete(op.id);
-            }
-            invalidateShipCache();
-            lastComFuel = -1;
-
-            unlock('split_vessel');
-            if (vessels.length >= 3) unlock('derelict_keeper');
-            return born;
-        }
-
-        // ==================== 切换操控（多飞船核心）====================
-        // 把目标航天器提升为主视图，当前主船降级为世界里可接管的船。
-        // mainView 是「模块级船位」的门面（getter 跟随模块变量）——
-        // 所以接管 = 把目标的状态换入船位，成本极低且所有 HUD/存档自动正确。
-        function activateVessel(id) {
-            if (!id || id === activeVesselId) return false;
-            const target = vessels.find(v => v.id === id);
-            if (!target) return false;
-            if (!vesselHasCapsule(target)) {
-                toastQueue.push({
-                    title: '无 法 接 管',
-                    name: '这艘船没有能用的控制舱',
-                    desc: '只有带控制舱的航天器可以操控',
-                });
-                return false;
-            }
-            // 1) 旧主船降级：把主视图当前状态物化成一个残骸对象（带伤原样带出）
-            const old = makeVessel(shipDef.parts, rocket.x, rocket.y,
-                                   rocket.vx, rocket.vy, rocket.angle, rocket.fuel);
-            old.hp = partHP;
-            old.temp = partTemp;
-            old.dead = destroyed;
-            old.def = shipDef;
-            old.spec = SPEC;
-            old.def.name = shipDef.name || '旧船';
-            old.throttle = rocket.throttle;
-            old.state = rocket.state === 'firing' ? 'idle' : rocket.state;
-            old.landed = rocket.landed;
-            old.heat = rocket.heat || 0;
-            old._impactCooldown = 0;
-            old._impactBudget = {};
-            old.chutes = chuteStates;   // 旧船的伞状态跟着船走
-            const idx = vessels.indexOf(mainView);
-            if (idx >= 0) vessels[idx] = old; else vessels.push(old);
-            // 2) 目标状态换入船位
-            shipDef = target.def;
-            SPEC = target.spec;
-            partHP = target.hp;
-            partTemp = target.temp;
-            destroyed = target.dead;
-            rocket.x = target.x; rocket.y = target.y;
-            rocket.vx = target.vx; rocket.vy = target.vy;
-            rocket.angle = target.angle;
-            rocket.fuel = partsRatio(target.def.parts);   // 接管目标的燃料比
-            rocket.throttle = target.throttle;
-            rocket.state = target.state === 'firing' ? 'idle' : target.state;
-            rocket.landed = target.landed;
-            rocket.heat = target.heat || 0;
-            chuteStates = target.chutes || {};   // 接管目标的伞状态
-            // 3) 目标槽位换回主视图：mainView 必须留在 vessels 里
-            //    （船-船碰撞、状态上报都遍历 vessels；invariant：列表里
-            //    恒有且仅有一个 mainView 条目，id = activeVesselId）
-            const tIdx = vessels.indexOf(target);
-            if (tIdx >= 0) vessels[tIdx] = mainView;
-            lastComFuel = -1;
-            invalidateShipCache();
-            resetImpactBudget();
-            resetInterp();
-            toastQueue.push({
-                title: '切 换 操 控',
-                name: shipDef.name || '已接管航天器',
-                desc: '按 V 可在航天器之间切换',
-            });
-            return true;
-        }
 
         // V 键：在所有「含活着控制舱的航天器」之间循环接管
-        function cycleVessel() {
-            const curIdx = vessels.findIndex(v => v.id === activeVesselId);
-            for (let i = 1; i <= vessels.length; i++) {
-                const v = vessels[(curIdx + i) % vessels.length];
-                if (v.id !== activeVesselId && vesselHasCapsule(v)) {
-                    activateVessel(v.id);
-                    return;
-                }
-            }
-            toastQueue.push({
-                title: '没 有 其 他 船',
-                name: '没有可接管的航天器',
-                desc: '只有带控制舱的船可以接管（炸断船体可获得多截）',
-            });
-        }
 
-        // ==================== 分级系统（KSP 式）====================
-        // 分级 = 一组待触发动作（切断分离器 / 展开该级降落伞）。
-        // 自动规则：分离器按 y 升序（自底向上）= 第 0..n-1 级；
-        // 降落伞默认属于「所在段 +1」级（段被抛离后下一回合开伞）。
-        // 造船厂可为每个动作部件指定 stage 覆盖默认值。
-        function stageOf(part) {
-            if (typeof part.stage === 'number') return part.stage;
-            const decs = shipDef.parts
-                .filter(p => p.type === 'decoupler' && !destroyed.has(p.id) && !severed.has(p.id))
-                .sort((a, b) => b.y - a.y);   // 底级先抛（分级惯例）：y 最大的分离器 = 第 0 级
-            if (part.type === 'decoupler') return decs.indexOf(part);
-            // 降落伞：所在段 = 比它位置低的分离器数量；开伞排在下一段
-            return Math.min(decs.filter(d => d.y < part.y).length, decs.length);
-        }
-        function computeStageActions() {
-            const list = [];
-            for (const p of shipDef.parts) {
-                if (destroyed.has(p.id) || severed.has(p.id)) continue;
-                if (p.type === 'decoupler') list.push({ stage: stageOf(p), kind: 'sever', part: p });
-                else if (p.type === 'chute') list.push({ stage: stageOf(p), kind: 'chute', part: p });
-            }
-            list.sort((a, b) => a.stage - b.stage);
-            return list;
-        }
-        function stagePending(a) {
-            if (a.kind === 'sever') return !severed.has(a.part.id);
-            return chuteStateOf(a.part.id) === 'packed';
-        }
+
+
+
+
         // 空格：激活序号最小的未完成分级（执行该级全部动作）
-        function activateNextStage() {
-            const acts = computeStageActions().filter(stagePending);
-            if (acts.length === 0) {
-                toastQueue.push({ title: '没 有 分 级', name: '所有分级已用尽', desc: '分离器/降落伞都已动作完毕' });
-                return;
-            }
-            const stage = acts[0].stage;
-            const batch = acts.filter(a => a.stage === stage);
-            const before = vessels.length;
-            for (const a of batch) {
-                if (a.kind === 'sever') {
-                    severed.add(a.part.id);
-                } else {
-                    chuteStates[a.part.id] = 'open';
-                }
-            }
-            checkSeparation(true);                 // 轴向分离（若有截断）
-            if (vessels.length === before) {
-                detachSeveredParts();              // 没切断任何东西 → 侧挂/末端分离器整根脱离
-            }
-            unlock('first_staging');
-            if (vessels.length > before && hasWorkingEngine() && totalCap() === 0) {
-                toastQueue.push({
-                    title: '警 告',
-                    name: '上面级没有燃料箱',
-                    desc: '分离后发动机无法点火——上面级需要自己的油箱',
-                });
-            }
-            const names = batch.map(a => a.kind === 'sever' ? '分离' : '开伞').join(' + ');
-            toastQueue.push({
-                title: '激 活 分 级 ' + (stage + 1),
-                name: names,
-                desc: '剩余分级 ' + computeStageActions().filter(stagePending).length + ' 个',
-            });
-        }
+
 
         // 侧挂 / 末端的分离器切不断船体：整个脱离成一艘单件小船
-        function detachSeveredParts() {
-            const loose = shipDef.parts.filter(p => severed.has(p.id));
-            if (loose.length === 0) return;
-            shipDef.parts = shipDef.parts.filter(p => !severed.has(p.id));
-            SPEC = shipSpec(shipDef);
-            const v = makeVessel(loose, rocket.x, rocket.y, rocket.vx, rocket.vy, rocket.angle, partsRatio(loose));
-            v.def.name = '分离器';
-            // 沿「部件相对船体质心的方向」弹开
-            const P = PART_PX;
-            const ty = PART_TYPES[loose[0].type];
-            const cxL = (loose[0].x + ty.w / 2 - SPEC.centerX) * P;
-            const cyL = (SPEC.box.maxY - (loose[0].y + ty.h / 2)) * P;
-            const a = (rocket.angle - 90) * Math.PI / 180;
-            const wx = rocket.x + (cxL - SPEC.com.x) * Math.cos(a) - (cyL - SPEC.com.y) * Math.sin(a);
-            const wy = rocket.y + (cxL - SPEC.com.x) * Math.sin(a) + (cyL - SPEC.com.y) * Math.cos(a);
-            v.x = wx; v.y = wy;
-            const ddx = wx - rocket.x, ddy = wy - rocket.y;
-            const dl = Math.hypot(ddx, ddy) || 1;
-            v.vx = rocket.vx + (ddx / dl) * 10;
-            v.vy = rocket.vy + (ddy / dl) * 10;
-            for (const p of loose) severed.delete(p.id);
-            invalidateShipCache();
-            lastComFuel = -1;
-            vessels.push(v);
-        }
 
-        // 失控航天器：走**和玩家船同一套**物理（引力/大气阻力/撞击损伤/再入加热）
-        // 以前残骸只有引力和阻力，于是「残骸永远不会被烧毁、不会掉血」，
-        // 和玩家船形成两套逻辑 —— 这就是各种不一致的根源。
-        function updateDerelicts(dt) {
-            for (const v of vessels) {
-                if (v.id === activeVesselId) continue;
 
-                // 冷却计时（和主船同一套机制）
-                if (v._impactCooldown > 0) v._impactCooldown -= dt;
 
-                // 再入加热 —— 残骸也会被烧毁
-                updateHeat(dt, v);
 
-                // 自旋：分离/撞击带来的翻滚（着陆后停转）
-                if (v.landed) {
-                    if (v.spin) v.spin = 0;
-                } else if (v.spin) {
-                    v.angle = ((v.angle + v.spin * dt) % 360 + 360) % 360;
-                }
 
-                if (v.landed) continue;
-
-                // 引力
-                const g = gravityAt(v.x, v.y);
-                v.vx += g.ax * dt;
-                v.vy += g.ay * dt;
-
-                // 大气阻力
-                const dens = atmosphereDensity(v.x, v.y);
-                if (dens > 0) {
-                    const sp = Math.hypot(v.vx, v.vy);
-                    if (sp > 1) {
-                        const drag = DRAG_COEF * dens * sp * sp;
-                        v.vx -= (v.vx / sp) * drag * dt;
-                        v.vy -= (v.vy / sp) * drag * dt;
-                    }
-                }
-
-                v.x += v.vx * dt;
-                v.y += v.vy * dt;
-
-                // 撞地：和主船一样的处理 —— 推出地面、分解速度、算撞击损伤
-                const hit = lowestCollisionPointFor(v, v.angle);
-                if (hit && hit.dist > 0 && hit.dist < hit.ground) {
-                    const push = hit.ground - hit.dist;
-                    const ux = (hit.world.x - planet.x) / hit.dist;
-                    const uy = (hit.world.y - planet.y) / hit.dist;
-                    v.x += ux * push;
-                    v.y += uy * push;
-
-                    const nx = -ux, ny = -uy;
-                    const intoGround = v.vx * nx + v.vy * ny;
-                    const slideX = v.vx - intoGround * nx;
-                    const slideY = v.vy - intoGround * ny;
-
-                    // 撞击损伤 —— 残骸也会被撞坏
-                    if (intoGround > DAMAGE_SPEED) {
-                        applyImpact(intoGround, v);
-                    }
-
-                    if (intoGround > LANDING_SPEED) {
-                        // 弹一下
-                        const bounce = intoGround * 0.28;
-                        v.vx = slideX * GROUND_FRICTION - nx * bounce;
-                        v.vy = slideY * GROUND_FRICTION - ny * bounce;
-                    } else {
-                        // 停下
-                        v.vx = slideX * GROUND_FRICTION;
-                        v.vy = slideY * GROUND_FRICTION;
-                        if (Math.hypot(v.vx, v.vy) < 12) {
-                            v.vx = 0; v.vy = 0; v.landed = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        // ==================== 船-船碰撞 ====================
-        // 主船与残骸、残骸互相之间：包围球粗检 → 沿质心连线推开（按质量分配）
-        // → 法向动量交换（恢复系数 0.3）→ 相对速度够大时双方掉血/翻滚。
-        // 以前飞船互相穿过 —— 多飞船没有物理存在感的一大来源。
-        function collideVessels() {
-            for (let i = 0; i < vessels.length; i++) {
-                for (let j = i + 1; j < vessels.length; j++) {
-                    const va = vessels[i], vb = vessels[j];
-                    if (va.landed && vb.landed) continue;   // 两个都停着不动就不管
-                    const ra = Math.max(va.spec.width, va.spec.height) * 0.55;
-                    const rb = Math.max(vb.spec.width, vb.spec.height) * 0.55;
-                    const dx = vb.x - va.x, dy = vb.y - va.y;
-                    const dist = Math.hypot(dx, dy) || 0.001;
-                    if (dist >= ra + rb) continue;
-                    const nx = dx / dist, ny = dy / dist;
-                    const ma = Math.max(1, vesselMass(va).total);
-                    const mb = Math.max(1, vesselMass(vb).total);
-                    // 推开重叠（重的一方少动）
-                    const overlap = (ra + rb) - dist;
-                    va.x -= nx * overlap * (mb / (ma + mb));
-                    va.y -= ny * overlap * (mb / (ma + mb));
-                    vb.x += nx * overlap * (ma / (ma + mb));
-                    vb.y += ny * overlap * (ma / (ma + mb));
-                    // 法向冲量（只在相互接近时）
-                    const rv = (vb.vx - va.vx) * nx + (vb.vy - va.vy) * ny;
-                    if (rv < 0) {
-                        const e = 0.3;
-                        const j = -(1 + e) * rv / (1 / ma + 1 / mb);
-                        va.vx -= (nx * j) / ma;
-                        va.vy -= (ny * j) / ma;
-                        vb.vx += (nx * j) / mb;
-                        vb.vy += (ny * j) / mb;
-                        // 着陆的船被撞醒
-                        if (j / ma > 5) va.landed = false;
-                        if (j / mb > 5) vb.landed = false;
-                        // 自旋扰动（主船姿态归玩家管）
-                        if (!va.isMain) va.spin = Math.max(-360, Math.min(360, (va.spin || 0) + (Math.random() - 0.5) * (-rv) * 0.1));
-                        if (!vb.isMain) vb.spin = Math.max(-360, Math.min(360, (vb.spin || 0) + (Math.random() - 0.5) * (-rv) * 0.1));
-                        // 相对速度够大 → 双方掉血
-                        if (-rv > DAMAGE_SPEED) {
-                            applyImpact(-rv, va);
-                            applyImpact(-rv, vb);
-                        }
-                    }
-                }
-            }
-        }
 
         // 任意一艘船的碰撞检测（和主船同一套逻辑，只是换了对象）
-        function lowestCollisionPointFor(v, angleDeg) {
-            let best = null, bestD = Infinity;
-            for (const p of v.spec.corners) {
-                const a = (angleDeg - 90) * Math.PI / 180;
-                const rx = p.x - v.spec.com.x, ry = p.y - v.spec.com.y;
-                const wx = v.x + rx * Math.cos(a) - ry * Math.sin(a);
-                const wy = v.y + rx * Math.sin(a) + ry * Math.cos(a);
-                const dx = wx - planet.x, dy = wy - planet.y;
-                const d = Math.sqrt(dx * dx + dy * dy);
-                if (d < bestD) { bestD = d; best = { local: p, world: { x: wx, y: wy }, dist: d }; }
-            }
-            if (best) {
-                // 【地形碰撞】必须和主船的 lowestCollisionPoint 同一套口径：
-                // 把「该方向上的地表半径」附在结果上，调用方用 hit.ground 判撞地。
-                // 缺这两行的旧版让 hit.ground === undefined，`hit.dist < hit.ground`
-                // 恒为 false —— 残骸/多船的撞地分支整体成了死代码，残骸直接穿进星球。
-                best.ground = groundRadiusAtWorld(best.world.x, best.world.y);
-                best.intoGround = best.dist - best.ground;   // <0 表示已经陷进地里
-            }
-            return best;
-        }
 
-        // 下面三个都走缓存，不再每次遍历全部部件
-        function alivePartCount() { return shipInfo().alive; }
-        function hasWorkingEngine() { return shipInfo().engine > 0; }
-        function hasWorkingCapsule() { return shipInfo().capsule > 0; }
-        // 日志计时器
+
         let lastLogTime = 0;
         const LOG_INTERVAL = 1000; // 每秒输出一次日志
 
@@ -2133,62 +1196,11 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         const keys = { left: false, right: false, throttleUp: false, throttleDown: false, fine: false, refuel: false, dump: false, zoomIn: false, zoomOut: false };
 
         // 观战端：除了音乐、成就、协同面板，其它按键一律不生效
-        function spectatorAllows(code) {
-            return code === 'KeyM' || code === 'KeyC' || code === 'KeyT' || code === 'KeyS' || code === 'KeyL';
-        }
 
-        function onKeyDown(e) {
-            // ESC 开/关暂停菜单：放最顶上、观战白名单之前——观战端也要能
-            // 开菜单（音乐/成就/协同/回主菜单）；菜单开着时游戏键全部失效，
-            // 防止隔山打牛（隔菜单空格分级、点火）。
-            if (e.code === 'Escape') {
-                if (!e.repeat) togglePauseMenu();
-                return;
-            }
-            if (paused) return;
-            if (isSpectator() && !spectatorAllows(e.code)) return;
-            if (e.code === 'KeyA') { keys.left = true; return; }
-            if (e.code === 'KeyD') { keys.right = true; return; }
-            if (e.code === 'ArrowUp') { keys.throttleUp = true; e.preventDefault(); return; }
-            if (e.code === 'ArrowDown') { keys.throttleDown = true; e.preventDefault(); return; }
-            if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { keys.fine = true; return; }
-            // 燃料：+ 加油、- 卸油（按住会持续加减）
-            if (e.code === 'Equal' || e.code === 'NumpadAdd') { keys.refuel = true; return; }
-            if (e.code === 'Minus' || e.code === 'NumpadSubtract') { keys.dump = true; return; }
-            // 缩放：[ 缩小、] 放大（按住会持续缩放）
-            if (e.code === 'BracketLeft') { keys.zoomOut = true; return; }
-            if (e.code === 'BracketRight') { keys.zoomIn = true; return; }
-            if (e.repeat) return;   // 单次动作键不吃键盘自动重复：长按 . 不该连跳几十档
-            if (e.code === 'KeyC') { toggleAchievementPanel(); return; }
-            if (e.code === 'KeyM') { toggleBgm(); return; }
-            if (e.code === 'KeyR') { respawnOnGround(); return; }
-            // 时间加速：逗号减速、句号加速（T 已经被「触控面板」占用）
-            if (e.code === 'Comma') { cycleTimeScale(-1); return; }
-            if (e.code === 'Period') { cycleTimeScale(1); return; }
-            if (e.code === 'KeyT') { toggleTouchPanel(); return; }
-            if (e.code === 'KeyV') cycleVessel();
-            if (e.code === 'Space') {
-                e.preventDefault();   // 防止空格滚动页面
-                activateNextStage();
-                return;
-            }
-            if (e.code === 'KeyP') toggleChute();
-            if (e.code === 'KeyE') toggleEngine();
-            if (e.code === 'KeyS') saveGame();
-            if (e.code === 'KeyL') loadGame();
-        }
 
-        function onKeyUp(e) {
-            if (e.code === 'KeyA') keys.left = false;
-            if (e.code === 'KeyD') keys.right = false;
-            if (e.code === 'ArrowUp') keys.throttleUp = false;
-            if (e.code === 'ArrowDown') keys.throttleDown = false;
-            if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.fine = false;
-            if (e.code === 'Equal' || e.code === 'NumpadAdd') keys.refuel = false;
-            if (e.code === 'Minus' || e.code === 'NumpadSubtract') keys.dump = false;
-            if (e.code === 'BracketLeft') keys.zoomOut = false;
-            if (e.code === 'BracketRight') keys.zoomIn = false;
-        }
+
+
+
 
         // 键盘和屏幕按键都走这两个函数，两条输入路径永远一致
         window.addEventListener('keydown', onKeyDown);
@@ -2264,15 +1276,9 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             if (savedTouch === '0') touchPanelOn = false;
         } catch (e) {}
 
-        function applyTouchPanel() {
-            if (touchControlsEl) touchControlsEl.style.display = touchPanelOn ? 'block' : 'none';
-        }
 
-        function toggleTouchPanel() {
-            touchPanelOn = !touchPanelOn;
-            try { localStorage.setItem('msp2d-touch-v2', touchPanelOn ? '1' : '0'); } catch (e) {}
-            applyTouchPanel();
-        }
+
+
 
         applyTouchPanel();
 
@@ -2303,22 +1309,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             rocket.landed = false;
         }
 
-        // ==== 缩放（滚轮，或键盘 - / =）====
-        // 缩放。步进是「自适应」的：缩得越小，每步跨度越大。
-        // 不然从 0.5 缩到 0.012 要滚 35 次，手都要断了。
-        // 做法：把 factor 相对 1 的偏差按当前缩放级别放大。
-        function zoomBy(factor) {
-            const span = Math.log(camera.maxZoom / camera.minZoom);
-            // 当前处在整个缩放范围的位置（0 = 最近，1 = 最远）
-            const depth = Math.log(camera.zoom / camera.minZoom) / span;
-            const boost = 1 + depth * 6;            // 越远步子越大
-            const f = 1 + (factor - 1) * boost;
-            camera.zoom = Math.max(camera.minZoom, Math.min(camera.maxZoom, camera.zoom * f));
-            // 放宽判定：缩放范围跨了 500 倍，浮点误差会累积，
-            // 用 1e-6 这种绝对值判「到底了」根本判不到。
-            // 改成按范围比例判：到了最小值的 1.02 倍以内就算到底。
-            if (camera.zoom <= camera.minZoom * 1.02) unlock('zoom_min');
-        }
+
 
         canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
@@ -2331,13 +1322,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         let pinchStartDist = 0;
         let pinchStartZoom = 1;
 
-        function pointerDistance() {
-            const pts = [...activePointers.values()];
-            if (pts.length < 2) return 0;
-            const dx = pts[0].x - pts[1].x;
-            const dy = pts[0].y - pts[1].y;
-            return Math.sqrt(dx * dx + dy * dy);
-        }
+
 
         canvas.addEventListener('pointerdown', (e) => {
             activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -2359,10 +1344,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             }
         });
 
-        function endPointer(e) {
-            activePointers.delete(e.pointerId);
-            if (activePointers.size < 2) pinchStartDist = 0;
-        }
+
         canvas.addEventListener('pointerup', endPointer);
         canvas.addEventListener('pointercancel', endPointer);
         canvas.addEventListener('pointerleave', endPointer);
@@ -2427,20 +1409,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         }
 
         // HUD 上那行降落伞状态
-        function chuteHudLine() {
-            const chutes = aliveChutes();
-            if (chutes.length === 0) return '无伞';
-            const openCount = chutes.filter(p => chuteStateOf(p.id) === 'open').length;
-            if (openCount > 0) {
-                const dens = atmosphereDensity(rocket.x, rocket.y);
-                if (dens < CHUTE_MIN_DENSITY) return '伞: 展开(无大气,无效)';
-                const g = SURFACE_GRAVITY_MS2 / M_PER_PX;
-                const ratio = chuteDragNow / Math.max(1e-9, g);
-                return '伞: 展开 ' + ratio.toFixed(1) + 'x重力 ×' + openCount;
-            }
-            if (chutes.every(p => chuteStateOf(p.id) === 'cut')) return '伞: 已切断';
-            return '伞: 包好(P)';
-        }
+
 
         // ==== 物理更新 ====
         function physicsStep(dt) {
@@ -3032,28 +2001,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             ctx.fillRect(0, 0, canvasW, canvasH);
 
             const starVis = starVisibility(skyAmt);
-            if (starVis > 0.01 && starFarCv) {
-                // 近层视差：相机屏幕位移积分（每帧钳 ±48px，传送/硬夹不瞬移）
-                if (starCamX === null) { starCamX = camera.x; starCamY = camera.y; }
-                else {
-                    const sdx = Math.max(-48, Math.min(48, (camera.x - starCamX) * camera.zoom));
-                    const sdy = Math.max(-48, Math.min(48, (camera.y - starCamY) * camera.zoom));
-                    starOx += sdx * STAR_PARALLAX;
-                    starOy += sdy * STAR_PARALLAX;
-                    starCamX = camera.x; starCamY = camera.y;
-                }
-                ctx.globalAlpha = starVis;
-                ctx.drawImage(starFarCv, 0, 0);
-                if (starNearCv) {
-                    const tw = starNearCv.width, th = starNearCv.height;
-                    let ox = (-starOx) % tw; if (ox > 0) ox -= tw;   // 归一到 (-tw, 0]
-                    let oy = (-starOy) % th; if (oy > 0) oy -= th;
-                    for (let bx = ox; bx < canvasW; bx += tw)
-                        for (let by = oy; by < canvasH; by += th)
-                            ctx.drawImage(starNearCv, bx, by);
-                }
-                ctx.globalAlpha = 1;
-            }
+            // 星空交给 render/starfield.js（离屏预渲染 + 轻视差）
+            drawStarfield(ctx, camera.x, camera.y, camera.zoom, canvasW, canvasH, starVis);
 
             // ---- 星球 + 大气（屏幕空间，ctx 不带世界变换）----
             // 本体 = 贴图圆盘裁进地形轮廓；轮廓按碰撞真值 groundRadiusAtWorld
@@ -3353,13 +2302,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         }
 
         // 观战端在 HUD 上显示自己的角色
-        function coopLine() {
-            if (!netMode) return '单机模式';
-            const role = isSpectator() ? '观战' : '操控';
-            let line = `协同: ${role} | 在线 ${onlineCount} 端`;
-            if (isSpectator()) line += '（你只能看，服主可把操控权交给你）';
-            return line;
-        }
+
 
         function showCoopInfo() {
             const role = !netMode ? "单机" : (isSpectator() ? "观战" : "操控");
