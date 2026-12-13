@@ -25,6 +25,7 @@ import { placeStation, getStation, drawStation, resolveStationCollision,
 import { makePhysics } from './game/physics.js';
 import { makeVesselSystem } from './game/vessel.js';
 import { makeInput } from './game/input.js';
+import { makeHud } from './game/hud.js';
 import { drawShipPart, chuteAnchor } from './render/shipParts.js';
 import { unlock, settleMission, updateAchievementToast, toggleAchievementPanel,
          resetToasts, toastQueue, achieved, achievements,
@@ -727,7 +728,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             getActiveId: () => activeVesselId, assignActiveIdRef: (v) => { activeVesselId = v; },
             getDebris: () => debris,       assignDebrisRef: (v) => { debris = v; },
             nextVesselId: () => 'v' + (vesselSeq++),
-            getMainView: () => mainView,   assignMainViewRef: (v) => { mainView = v; },
+            getMainView: () => mainView,
+            assignMainViewRef: (v) => { mainView = v; },
             getShipCache: () => shipCache,
             getLastComFuel: () => lastComFuel,
             setLastComFuel: (v) => { lastComFuel = v; },
@@ -793,6 +795,41 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             applyTouchPanel, toggleTouchPanel,
             zoomBy, pointerDistance, endPointer,
         } = _input;
+
+        // ==================== HUD（js/game/hud.js）====================
+        const _hud = makeHud({
+            rocket,
+            getShipDef: () => shipDef, getDestroyed: () => destroyed,
+            getPartHP: () => partHP, getPartTemp: () => partTemp,
+            getSevered: () => severed, getChuteStates: () => chuteStates,
+            getTimeScaleIdx: () => timeScaleIdx,
+            getNetMode: () => netMode, getMyRole: () => myRole,
+            getOnlineCount: () => onlineCount,
+            getActiveId: () => activeVesselId, getVessels: () => vessels,
+            fmtDistance: (m) => fmtDistance(m),
+            chuteStateOf: (id) => chuteStateOf(id),
+            heatLineImpl: (t) => heatLineImpl(t),
+            getPartsBarEl: () => partsBarEl,
+            getStageStackEl: () => stageStackEl,
+            getTimeValueEl: () => timeValueEl,
+            aliveChutes: () => aliveChutes(),
+            alivePartCount: () => alivePartCount(),
+            atmosphereDensity: (h) => atmosphereDensity(h),
+            computeStageActions: () => computeStageActions(),
+            hasWorkingCapsule: () => hasWorkingCapsule(),
+            hasWorkingEngine: () => hasWorkingEngine(),
+            hottestPart: (v) => hottestPart(v),
+            getMainView: () => mainView,
+            getChuteDragNow: () => chuteDragNow,
+            isSpectator: () => isSpectator(),
+            stagePending: (a) => stagePending(a),
+            timeScale: () => timeScale(),
+            getChuteMinDensity: () => CHUTE_MIN_DENSITY,
+        });
+        const {
+            renderTimeBtn, renderStageStack, renderPartsBar,
+            heatLine, chuteHudLine, coopLine,
+        } = _hud;
 
         // ==================== 质量模型（燃料会变轻）====================
         // 总质量 = 空船质量 + 燃料质量
@@ -904,86 +941,18 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         const timeValueEl = document.getElementById('time-value');
         const timeDownEl = document.getElementById('time-down');
         const timeUpEl = document.getElementById('time-up');
-        let timeBtnCache = '';
 
-        function renderTimeBtn() {
-            if (!timeValueEl) return;
-            const s = timeScale();
-            const label = s + 'x';
-            if (label === timeBtnCache) return;
-            timeBtnCache = label;
-            timeValueEl.innerText = label;
-            timeValueEl.className = s >= 100 ? 'ultra' : (s > 1 ? 'fast' : '');
-        }
+
         if (timeDownEl) timeDownEl.addEventListener('click', () => cycleTimeScale(-1));
         if (timeUpEl) timeUpEl.addEventListener('click', () => cycleTimeScale(1));
 
-        // ==================== 分级堆栈面板 ====================
-        // 每帧比对签名，只有分级状态变化才重建 DOM。
-        // 显示：自底向上，最下面一行 = 下一次按空格将激活的分级。
-        let stageStackSig = '';
-        function renderStageStack() {
-            if (!stageStackEl) return;
-            const acts = computeStageActions();
-            const sig = acts.map(a => a.stage + a.kind[0] + (stagePending(a) ? '1' : '0')).join(',');
-            if (sig === stageStackSig) return;
-            stageStackSig = sig;
-            const stages = [];
-            for (const a of acts) (stages[a.stage] = stages[a.stage] || []).push(a);
-            let html = '';
-            for (let i = stages.length - 1; i >= 0; i--) {
-                const items = stages[i] || [];
-                const pending = items.some(stagePending);
-                const tags = items.map(a => a.kind === 'sever' ? '分' : '伞').join('+');
-                html += '<div class="stg' + (pending ? ' next' : ' done') + '">'
-                    + '<span class="stg-n">' + (i + 1) + '</span><span>' + tags + '</span></div>';
-            }
-            stageStackEl.innerHTML = html;
-        }
+
 
         // 顶部「本航天器还剩什么零件」
         const partsBarEl = document.getElementById('parts-bar');
         const stageStackEl = document.getElementById('stage-stack');
-        let partsBarCache = '';
 
-        function renderPartsBar() {
-            if (!partsBarEl) return;
-            const v = mainView;
-            if (!v) return;
 
-            const total = v.def.parts.length;
-            const alive = alivePartCount();
-            let html = '';
-
-            for (const p of v.def.parts) {
-                const t = PART_TYPES[p.type];
-                if (!t) continue;
-                const dead = v.dead.has(p.id);
-                const hp = v.hp[p.id] || 0;
-                const hpMax = PART_HP[p.type] || 100;
-                const ratio = Math.max(0, Math.min(1, hp / hpMax));
-                const temp = v.temp[p.id] || 0;
-                const limit = HEAT_LIMIT[p.type] || 800;
-                const burning = !dead && temp > limit * 0.6;
-
-                let cls = 'ok';
-                if (dead) cls = 'gone';
-                else if (burning) cls = 'hot';
-                else if (ratio < 0.6) cls = 'hurt';
-
-                const hpTxt = dead ? '' : '<span class="hp">' + Math.round(ratio * 100) + '%</span>';
-                html += '<span class="p ' + cls + '"><span class="dot"></span>' + t.name + hpTxt + '</span>';
-            }
-
-            html += '<span class="summary">' + alive + '/' + total;
-            if (!hasWorkingCapsule()) html += ' <span class="warn">无控制舱</span>';
-            else if (!hasWorkingEngine()) html += ' <span class="warn">无发动机</span>';
-            html += '</span>';
-
-            if (html === partsBarCache) return;
-            partsBarCache = html;
-            partsBarEl.innerHTML = html;
-        }
 
 
         // 当前飞船所在位置的大气密度
@@ -991,13 +960,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             return atmosphereDensity(rocket.x, rocket.y);
         }
         // HUD 上那行再入温度提示
-        function heatLine() {
-            const h = hottestPart();
-            if (!h || h.temp < AMBIENT_TEMP + 30) return '';
-            const pct = Math.round(h.temp / h.limit * 100);
-            const t = PART_TYPES[h.part.type];
-            return `  🔥 ${t ? t.name : '部件'} ${Math.round(h.temp)}°C / ${h.limit}°C（${pct}%）`;
-        }
+
 
         // 是否算「已在太空」：密度低到可以忽略（不再用硬边界）
         function inSpace() {
@@ -1446,20 +1409,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         }
 
         // HUD 上那行降落伞状态
-        function chuteHudLine() {
-            const chutes = aliveChutes();
-            if (chutes.length === 0) return '无伞';
-            const openCount = chutes.filter(p => chuteStateOf(p.id) === 'open').length;
-            if (openCount > 0) {
-                const dens = atmosphereDensity(rocket.x, rocket.y);
-                if (dens < CHUTE_MIN_DENSITY) return '伞: 展开(无大气,无效)';
-                const g = SURFACE_GRAVITY_MS2 / M_PER_PX;
-                const ratio = chuteDragNow / Math.max(1e-9, g);
-                return '伞: 展开 ' + ratio.toFixed(1) + 'x重力 ×' + openCount;
-            }
-            if (chutes.every(p => chuteStateOf(p.id) === 'cut')) return '伞: 已切断';
-            return '伞: 包好(P)';
-        }
+
 
         // ==== 物理更新 ====
         function physicsStep(dt) {
@@ -2352,13 +2302,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         }
 
         // 观战端在 HUD 上显示自己的角色
-        function coopLine() {
-            if (!netMode) return '单机模式';
-            const role = isSpectator() ? '观战' : '操控';
-            let line = `协同: ${role} | 在线 ${onlineCount} 端`;
-            if (isSpectator()) line += '（你只能看，服主可把操控权交给你）';
-            return line;
-        }
+
 
         function showCoopInfo() {
             const role = !netMode ? "单机" : (isSpectator() ? "观战" : "操控");

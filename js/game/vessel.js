@@ -858,7 +858,6 @@ function lowestCollisionPointFor(v, angleDeg) {
 
 function alivePartCount() { return shipInfo().alive; }
 
-function alivePartCount() { return shipInfo().alive; }
 function hasWorkingEngine() { return shipInfo().engine > 0; }
 
 function hasWorkingCapsule() { return shipInfo().capsule > 0; }
