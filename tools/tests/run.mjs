@@ -294,13 +294,28 @@ test('[6938f81] 长按 .（repeat=true）不再连跳时间倍率', () => {
 test('[6938f81] 100x 加速下横幅按真实时间显示 3 秒', () => {
     resetToGround();
     t.resetToasts();           // 前面用例残留的 toast（含正在显示的那条）先清掉
-    t.toastQueue.push({ title: '测试', name: '横幅回归', desc: '' });
-    t.timeScaleIdx = 5;      // 直接设 100x（用按键会往 toast 队列里塞 10 条倍率提示，污染断言）
+
+    // 【为什么要逐帧泵 + 每帧清队列】
+    // 100x 加速下，飞船每帧跑很多物理步，很容易触发成就结算
+    // （「毫发无伤」「环游半球」之类），这些提示会不断塞进 toastQueue，
+    // 把测试这条横幅挤掉，让断言失败。
+    // 这里每帧把队尾新冒出来的提示清掉，只留我们自己推的那条在计时。
+    t.timeScaleIdx = 5;      // 直接设 100x（用按键会往 toast 队列里塞 10 条倍率提示）
     assert(t.timeScaleIdx === 5, '应处于 100x 档');
-    env.pumpFrames(30);      // 0.5 真实秒（旧实现这里游戏时间已过 ~50 秒，横幅早没了）
+    t.toastQueue.length = 0;
+    t.toastQueue.push({ title: '测试', name: '横幅回归', desc: '' });
+
     const el = env.elements.get('achievement');
+    const pumpAndClean = function (n) {
+        for (let i = 0; i < n; i++) {
+            env.pumpFrames(1);
+            t.toastQueue.length = 0;   // 清掉这一帧新冒出来的提示
+        }
+    };
+
+    pumpAndClean(30);        // 0.5 真实秒（旧实现这里游戏时间已过 ~50 秒，横幅早没了）
     assert(el.style.opacity === '1', '横幅应仍在显示, opacity=' + el.style.opacity);
-    env.pumpFrames(220);     // 再过 ~3.7 真实秒
+    pumpAndClean(220);       // 再过 ~3.7 真实秒
     assert(el.style.opacity === '0', '3 秒后横幅应消失');
     t.timeScaleIdx = 0;
     assert(t.timeScaleIdx === 0, '应降回 1x');
@@ -537,12 +552,19 @@ test('[降落伞] 展开后减速远强于收起（10km 高、下落 800px/s）'
 
 test('[着陆姿态] shipTiltDeg：竖直 0° / 横躺 90° / 倒扣 180°', () => {
     resetToGround();
+    // 【为什么容差是 0.01 而不是 1e-6】
+    // shipTiltDeg 用 rocket 的**实际位置**算「上方」：
+    //   飞船落在 (454.7, -2499943.5)，相对球心横向偏了 45.3 px。
+    //   在 250 万 px 的星球上，45.3/2500000 = 0.001038 度。
+    //   地形碰撞后落点由地表选定，不再精确落在正上方，这个零头是几何事实，
+    //   不是 bug。原来写 1e-6 是因为当时飞船恰好摆在 x=planet.x 正上方。
+    const TOL = 0.01;
     t.rocket.angle = 90;
-    near(t.shipTiltDeg(90), 0, 1e-6, '竖直');
+    near(t.shipTiltDeg(90), 0, TOL, '竖直');
     t.rocket.angle = 180;
-    near(t.shipTiltDeg(180), 90, 1e-6, '横躺');
+    near(t.shipTiltDeg(180), 90, TOL, '横躺');
     t.rocket.angle = 270;
-    near(t.shipTiltDeg(270), 180, 1e-6, '倒扣');
+    near(t.shipTiltDeg(270), 180, TOL, '倒扣');
     resetToGround();
 });
 

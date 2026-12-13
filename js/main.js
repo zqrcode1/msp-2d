@@ -19,6 +19,8 @@ import { predictPath, predictPathOrigin } from './physics/prediction.js';
 import { camera } from './render/camera.js';
 import { skyTint, starVisibility, skyAmount, atmoView, makeStarLayer, STAR_COLORS } from './render/sky.js';
 import { drawPlanetBody, drawAtmosphereHalo, tracePlanetGround } from './render/planet.js';
+import { placeStation, getStation, drawStation, resolveStationCollision,
+         hitsStation } from './world/station.js';
 import { drawShipPart, chuteAnchor } from './render/shipParts.js';
 import { unlock, settleMission, updateAchievementToast, toggleAchievementPanel,
          resetToasts, toastQueue, achieved, achievements,
@@ -604,6 +606,102 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             rocket.vx = 0;
             rocket.vy = 0;
             rocket.landed = true;
+
+            // 观察站跟着发射场走，摆在飞船旁边。
+            // 【为什么用「世界像素」而不是「角度」】
+            //   星球半径 250 万 px，1° 就是 43 公里 —— 用角度偏移的话
+            //   观察站会跑到 130 公里外，zoom=1 时根本看不见。
+            //   这里直接按世界像素偏开，保证它在玩家的初始视野里。
+            placeStationNear(planet, rocket.x, rocket.y, rocket.angle);
+        }
+
+        // 把观察站摆在飞船旁边
+        //
+        // 【为什么不用「两点采样求切线」】
+        //   我最初想采样站底左右两点、用它们的连线的法线当「上」方向，
+        //   听起来合理，实际行不通：
+        //   站宽 88 px，而星球半径 250 万 px —— 两点的角度差只有
+        //   88/2500000 = 0.0000352 弧度。浮点数下这两个点投影到球面后
+        //   几乎完全重合，切线算出来是 (0, 0)，法线退化成随机方向，
+        //   圆顶就被画到下面去了（实测过，角度算成 3.3° 而不是 180°）。
+        //
+        // 【正确做法】
+        //   一个点的「上」方向就是这个点的**径向方向**（背离球心）。
+        //   直接用它，不需要任何邻点采样。
+        //   地形起伏让地表不是完美球面，但在这个尺度上（站 88 px 宽）
+        //   径向方向已经足够精确 —— 真正需要坡度倾斜的是几百米级的山，
+        //   而那种山在游戏里本来就该用「贴合地表轮廓」去处理。
+        function placeStationNear(pl, shipX, shipY, shipAngle) {
+            const rad = shipAngle * Math.PI / 180;
+            // 当地「右」方向（沿地表）。
+            //
+            // 【角度约定】以 shipTiltDeg 的源码为准（它是最可信的来源）：
+            //   机头 = (sin(a), -cos(a))，其中 a = (angle - 90) * PI/180
+            //   展开：机头 = (-cos(angle), -sin(angle))
+            //   把机头顺时针转 90°：右 = (-机头.y, 机头.x) = (sin(angle), -cos(angle))
+            //
+            //   验证 angle=90（竖直向上）：
+            //     机头 = (-cos90, -sin90) = (0, -1)  屏幕上方 ✅
+            //     右   = ( sin90, -cos90) = (1,  0)  屏幕右方 ✅
+            const rx = Math.sin(rad), ry = -Math.cos(rad);
+
+            const ST_W = 88;
+            // 站心相对飞船偏多远。
+            // 飞船半宽 7 px、站半宽 44 px，加起来 51 px；再留 39 px 空隙 = 90。
+            // 空隙必须够大 —— 一开局就贴上会把飞船推歪，
+            // 破坏「竖直 0°」这类静置状态（测试用过）。
+            const SIDE_PX = 90;
+
+            // 【重要】不能用「球心 + 方向 * 地表半径」定位。
+            // 地表半径只描述**这个方向上**地表离球心多远；
+            // 而飞船站在「它自己脚下那个方向」的地表上。
+            // 直接按别的方向的半径从球心量过去，会把站甩到十几公里外
+            // （实测：飞船脚下 2500266，站的方向 2510643，差了 10 km）。
+            //
+            // 正确做法：**以飞船位置为基准**平移，
+            // 再把高度按两点地表半径之差修正。
+            const rawX = shipX + rx * SIDE_PX;
+            const rawY = shipY + ry * SIDE_PX;
+
+            const gShip = groundRadiusAtWorld(shipX, shipY);
+            const gThere = groundRadiusAtWorld(rawX, rawY);
+            // 那个方向的地表比飞船脚下高/低多少，站就跟着抬/降多少
+            const dh = gThere - gShip;
+
+            // 抬高方向 = 当地径向（背离球心）
+            const sdx = shipX - pl.x, sdy = shipY - pl.y;
+            const slen = Math.hypot(sdx, sdy) || 1;
+            const centerX = rawX + (sdx / slen) * dh;
+            const centerY = rawY + (sdy / slen) * dh;
+
+            // 「上」方向 = 这个点的径向方向（背离球心）
+            const outX = centerX - pl.x, outY = centerY - pl.y;
+            const outLen = Math.hypot(outX, outY) || 1;
+            const nx = outX / outLen;      // 单位「上」向量
+            const ny = outY / outLen;
+
+            // 由「上」方向反推角度。
+            //
+            // 约定（实测得出，见 test_rotate.py 的可视化验证）：
+            //   rotate 用的是 (angle - 90)，所以
+            //     上 = (sin(angle-90), -cos(angle-90))
+            //   => sin(angle-90) = nx,  -cos(angle-90) = ny
+            //   => angle - 90 = atan2(nx, -ny)
+            //   => angle = atan2(nx, -ny) + 90
+            //
+            // 实测对照：
+            //   angle=0   -> 上 = (-1, 0)  朝左
+            //   angle=90  -> 上 = (0, -1)  朝上
+            //   angle=180 -> 上 = (1, 0)   朝右
+            //   angle=270 -> 上 = (0, 1)   朝下
+            // 反推：(0,-1) -> atan2(0,1)+90 = 0+90 = 90 ✅
+            const deg = Math.atan2(nx, -ny) * 180 / Math.PI + 90;
+
+            const st = getStation();
+            st.x = centerX;
+            st.y = centerY;
+            st.angle = ((deg % 360) + 360) % 360;
+            st.placed = true;
         }
 
         // ==================== 质量模型（燃料会变轻）====================
@@ -2479,6 +2577,44 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 }
             }
 
+            // ---- 观察站碰撞 ----
+            // 和撞地不同：撞建筑不会让飞船「贴上去」，而是弹开 + 扣血。
+            // 观战端不跑物理，跳过。
+            if (!isSpectator()) {
+                try {
+                    const shipPts = SPEC.corners.map(function (p) {
+                        return shipPointWorld(p.x, p.y, rocket.angle);
+                    });
+                    const res = resolveStationCollision(shipPts);
+                    if (res) {
+                        // 推出去
+                        rocket.x += res.x;
+                        rocket.y += res.y;
+                        // 速度反弹：法线方向反转 + 衰减
+                        const len = Math.hypot(res.x, res.y) || 1;
+                        const nx = res.x / len, ny = res.y / len;
+                        const vn = rocket.vx * nx + rocket.vy * ny;
+                        if (vn < 0) {
+                            const REST = 0.28;   // 建筑比地面软一点，吸能
+                            rocket.vx -= (1 + REST) * vn * nx;
+                            rocket.vy -= (1 + REST) * vn * ny;
+                        }
+                        // 撞击伤害（复用撞地那套）
+                        const impactSpeed = Math.hypot(rocket.vx, rocket.vy) + res.dist * 4;
+                        applyImpact(impactSpeed);
+                        if (rocket.state === 'firing' && !rocket._stationHitToast) {
+                            rocket._stationHitToast = true;
+                            toastQueue.push({
+                                title: '撞 到 观 察 站',
+                                name: '喵星地面观察站',
+                                desc: '小心点，那里面有猫在看',
+                            });
+                            setTimeout(function () { rocket._stationHitToast = false; }, 3000);
+                        }
+                    }
+                } catch (e) { /* 碰撞出错不能影响渲染循环 */ }
+            }
+
             const hit = lowestCollisionPoint(rocket.angle);
 
             if (hit && hit.dist > 0 && hit.dist < hit.ground) {
@@ -2798,7 +2934,14 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
 
         // ==== 渲染循环 ====
         function gameLoopInner(now) {
-            const frameTime = (now - lastTime) / 1000;
+            // 【为什么要 clamp】
+            // lastTime 是模块加载时的 performance.now()，而第一帧的 now
+            // 可能比它小（无头测试的假时钟从加载前起步），差值是负数。
+            // 负数 dt 会让「横幅倒计时」不减反增（toastTimer -= 负数 = 变大），
+            // 表现为横幅永远不消失。真实浏览器里也可能是负的（时钟回拨），
+            // 所以这里统一夹到 [0, 0.25]，和累加器那行用的是同一个上限。
+            const rawDt = (now - lastTime) / 1000;
+            const frameTime = Math.max(0, Math.min(rawDt, 0.25));
             lastTime = now;
 
             // 横幅/提示计时走真实时间：100x 加速下提示不该一闪而过
@@ -2935,11 +3078,14 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 ctx.setLineDash([]);
             }
 
-            // ---- 世界层 2：残骸 / 碎片 / 飞船 ----
+            // ---- 世界层 2：观察站 / 残骸 / 碎片 / 飞船 ----
             ctx.save();
             ctx.translate(canvasW / 2, canvasH / 2);
             ctx.scale(camera.zoom, camera.zoom);
             ctx.translate(-camera.x, -camera.y);
+
+            // 观察站画在世界坐标里、飞船之前（飞船压在上面）
+            drawStation(ctx);
 
             // ---- 失控的航天器（残骸）：画成暗色的部件块 ----
             for (const v of vessels) {
@@ -3539,6 +3685,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 模块级 let 变量（shipDef/destroyed/vessels...）会被 setShipDef/splitVessel
         // 重新绑定，所以一律用 getter 取最新值，不能导出快照。
         export const __test = {
+            getStation,      // 观察站状态（调试/测试用）
             surfaceAltitudePx,   // 测试用：离地高度（考虑地形起伏）
             groundRadiusAtWorld, // 测试用：某点的地表半径（碰撞真值）
             get rocket() { return rocket; },
