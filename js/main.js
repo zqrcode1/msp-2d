@@ -17,7 +17,8 @@ import { loadTerrain, isTerrainReady, heightAtAngle, biomeAtAngle,
          describeTerrainAt } from './world/terrain.js';
 import { predictPath, predictPathOrigin } from './physics/prediction.js';
 import { camera } from './render/camera.js';
-import { skyTint, starVisibility, skyAmount, atmoView, makeStarLayer, STAR_COLORS } from './render/sky.js';
+import { skyTint, starVisibility, skyAmount, atmoView } from './render/sky.js';
+import { buildStarfield, drawStarfield, resetStarfield } from './render/starfield.js';
 import { drawPlanetBody, drawAtmosphereHalo, tracePlanetGround } from './render/planet.js';
 import { placeStation, getStation, drawStation, resolveStationCollision,
          hitsStation } from './world/station.js';
@@ -38,55 +39,6 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 逻辑画布尺寸（绘制时统一用这两个，替代以前写死的 1000 / 700）
         let canvasW = 1000, canvasH = 700;
 
-        // ==================== 星空（offscreen 预渲染 + 轻视差） ====================
-        // 远层钉死屏幕（真·无穷远，零视差）；近层按「相机屏幕位移」积分 6%
-        // 视差——对平移有正确的远近层次，对缩放完全无感（不会出现缩放时
-        // 星星狂流）。每帧只有 2~5 次 drawImage，成本忽略不计。
-        // 注意：必须在 fitCanvas() 首次调用之前完成 let/const 初始化（TDZ）。
-        const STAR_PARALLAX = 0.06;
-        const STAR_NEAR_MARGIN = 128;
-        let starFarCv = null, starNearCv = null;
-        let starOx = 0, starOy = 0;                  // 近层视差累积位移
-        let starCamX = null, starCamY = null;        // 上一帧相机位置（求屏幕位移用）
-
-        function paintStars(c, stars) {
-            for (const s of stars) {
-                const [r, g, b] = STAR_COLORS[s.c];
-                c.globalAlpha = s.a;
-                c.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
-                c.beginPath();
-                c.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-                c.fill();
-                if (s.cross) {                       // 十字亮星：横竖两道细光芒
-                    c.globalAlpha = s.a * 0.5;
-                    c.strokeStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
-                    c.lineWidth = 1;
-                    c.beginPath();
-                    c.moveTo(s.x - s.crossR, s.y); c.lineTo(s.x + s.crossR, s.y);
-                    c.moveTo(s.x, s.y - s.crossR); c.lineTo(s.x, s.y + s.crossR);
-                    c.stroke();
-                }
-            }
-            c.globalAlpha = 1;
-        }
-
-        function buildStarfield() {
-            if (!document.createElement) return;     // 兜底：极端桩环境没有 createElement
-            // 远层：贴满画布，细小暗淡
-            starFarCv = document.createElement('canvas');
-            starFarCv.width = Math.max(1, canvasW);
-            starFarCv.height = Math.max(1, canvasH);
-            paintStars(starFarCv.getContext('2d'),
-                makeStarLayer(20261031, starFarCv.width, starFarCv.height, 240,
-                    { rMin: 0.4, rMax: 1.1, aMin: 0.25, aMax: 0.7 }));
-            // 近层：四周各留 128px 余量做成可平铺瓦片，稍大稍亮 + 十字亮星
-            starNearCv = document.createElement('canvas');
-            starNearCv.width = Math.max(1, canvasW + STAR_NEAR_MARGIN * 2);
-            starNearCv.height = Math.max(1, canvasH + STAR_NEAR_MARGIN * 2);
-            paintStars(starNearCv.getContext('2d'),
-                makeStarLayer(975310, starNearCv.width, starNearCv.height, 84,
-                    { rMin: 0.8, rMax: 1.8, aMin: 0.5, aMax: 0.95, crosses: 7 }));
-        }
 
         function fitCanvas() {
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -98,7 +50,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             canvas.style.height = h + 'px';
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);  // 之后所有绘制都用逻辑坐标
             canvasW = w; canvasH = h;
-            buildStarfield();                        // 星空 offscreen 跟着画布尺寸重建
+            buildStarfield(canvasW, canvasH);                        // 星空 offscreen 跟着画布尺寸重建
         }
         fitCanvas();
         window.addEventListener('resize', () => { fitCanvas(); });
@@ -3032,28 +2984,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             ctx.fillRect(0, 0, canvasW, canvasH);
 
             const starVis = starVisibility(skyAmt);
-            if (starVis > 0.01 && starFarCv) {
-                // 近层视差：相机屏幕位移积分（每帧钳 ±48px，传送/硬夹不瞬移）
-                if (starCamX === null) { starCamX = camera.x; starCamY = camera.y; }
-                else {
-                    const sdx = Math.max(-48, Math.min(48, (camera.x - starCamX) * camera.zoom));
-                    const sdy = Math.max(-48, Math.min(48, (camera.y - starCamY) * camera.zoom));
-                    starOx += sdx * STAR_PARALLAX;
-                    starOy += sdy * STAR_PARALLAX;
-                    starCamX = camera.x; starCamY = camera.y;
-                }
-                ctx.globalAlpha = starVis;
-                ctx.drawImage(starFarCv, 0, 0);
-                if (starNearCv) {
-                    const tw = starNearCv.width, th = starNearCv.height;
-                    let ox = (-starOx) % tw; if (ox > 0) ox -= tw;   // 归一到 (-tw, 0]
-                    let oy = (-starOy) % th; if (oy > 0) oy -= th;
-                    for (let bx = ox; bx < canvasW; bx += tw)
-                        for (let by = oy; by < canvasH; by += th)
-                            ctx.drawImage(starNearCv, bx, by);
-                }
-                ctx.globalAlpha = 1;
-            }
+            // 星空交给 render/starfield.js（离屏预渲染 + 轻视差）
+            drawStarfield(ctx, camera.x, camera.y, camera.zoom, canvasW, canvasH, starVis);
 
             // ---- 星球 + 大气（屏幕空间，ctx 不带世界变换）----
             // 本体 = 贴图圆盘裁进地形轮廓；轮廓按碰撞真值 groundRadiusAtWorld
