@@ -13,16 +13,9 @@
 // 【依赖注入】
 //   drawWorldLayer2 需要：ctx / canvasW / rocket / vessels / debris / activeVesselId
 //   updateFlightHud 需要：HUD 的 DOM 元素 + 几个显示用函数
-//   全部通过 deps 注入 —— 换船/换画布时自动读到新值。
-
 import { PART_TYPES, PART_PX } from '../ship/partTypes.js';
-import { planet } from '../world/planet.js';
-import { atmosphereDensity } from '../world/planet.js';
-import {
-    FIXED_DT, ZOOM_RATE_PER_SEC, FUEL_BURN_SECONDS, FUEL_FILL_RATE,
-    M_PER_PX, PLANET_RADIUS_M, ATMO_TOP_M, SURFACE_GRAVITY_MS2, G0_PX,
-    LANDING_SPEED, PART_HP, HEAT_LIMIT,
-} from '../core/constants.js';
+import { planet, atmosphereDensity } from '../world/planet.js';
+import { FUEL_BURN_SECONDS, G0_PX } from '../core/constants.js';
 import { fmtDistance, fmtSpeed } from '../core/format.js';
 
 export function makeWorldLayer(deps) {
