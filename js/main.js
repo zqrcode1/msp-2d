@@ -26,6 +26,7 @@ import { makePhysics } from './game/physics.js';
 import { makeVesselSystem } from './game/vessel.js';
 import { makeInput } from './game/input.js';
 import { makeHud } from './game/hud.js';
+import { makeStep } from './game/step.js';
 import { drawShipPart, chuteAnchor } from './render/shipParts.js';
 import { unlock, settleMission, updateAchievementToast, toggleAchievementPanel,
          resetToasts, toastQueue, achieved, achievements,
@@ -831,6 +832,71 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             heatLine, chuteHudLine, coopLine,
         } = _hud;
 
+        // ==================== 物理步进（js/game/step.js）====================
+        const _step = makeStep({
+            rocket,
+            getShipDef: () => shipDef, getSpec: () => SPEC,
+            getPartHP: () => partHP, getPartTemp: () => partTemp,
+            getDestroyed: () => destroyed, getSevered: () => severed,
+            getChuteStates: () => chuteStates,
+            getVessels: () => vessels, getActiveId: () => activeVesselId,
+            getMainView: () => mainView, getDebris: () => debris,
+            getAccumulator: () => accumulator, setAccumulator: (v) => { accumulator = v; },
+            getPaused: () => paused, getNetMode: () => netMode,
+            getKeys: () => keys, getTimeScaleIdx: () => timeScaleIdx,
+            getLastLogTime: () => lastLogTime, setLastLogTime: (v) => { lastLogTime = v; },
+            alivePartCount: () => alivePartCount(),
+            hasWorkingEngine: () => hasWorkingEngine(),
+            checkSeparation: (a) => checkSeparation(a),
+            updateDebris: (dt) => updateDebris(dt),
+            updateDerelicts: (dt) => updateDerelicts(dt),
+            collideVessels: () => collideVessels(),
+            lowestCollisionPoint: (a) => lowestCollisionPoint(a),
+            aliveChutes: () => aliveChutes(),
+            aliveTanks: () => aliveTanks(),
+            applyImpact: (s, v) => applyImpact(s, v),
+            drainFuel: (dt) => drainFuel(dt),
+            totalCap: () => totalCap(), totalFuel: () => totalFuel(),
+            totalRatio: () => totalRatio(), tankFuel: (p) => tankFuel(p),
+            thrustAccel: (t) => thrustAccel(t),
+            updateHeat: (dt) => updateHeat(dt),
+            chuteStateOf: (id) => chuteStateOf(id),
+            shipPointWorld: (x, y, a) => shipPointWorld(x, y, a),
+            shipTiltDeg: (a) => shipTiltDeg(a),
+            repackChuteIfLanded: () => repackChuteIfLanded(),
+            zoomBy: (f) => zoomBy(f),
+            isSpectator: () => isSpectator(), timeScale: () => timeScale(),
+            toast: (o) => toastQueue.push(o),
+            sendState: () => sendState(), fetchState: () => fetchState(),
+            applyRemoteWorld: () => applyRemoteWorld(),
+            resetInterp: () => resetInterp(),
+            updateToast: (dt) => updateAchievementToast(dt),
+            getChuteDragNow: () => chuteDragNow,
+            getFuelMsgTimer: () => fuelMsgTimer,
+            getImpactCooldown: () => impactCooldown,
+            getLastComFuel: () => lastComFuel,
+            getShipTotalLoss: () => shipTotalLoss,
+            getStats: () => stats,
+            setShipTotalLoss: (v) => { shipTotalLoss = v; },
+            setFuelMsgTimer: (v) => { fuelMsgTimer = v; },
+            setChuteDragNow: (v) => { chuteDragNow = v; },
+            setImpactCooldown: (v) => { impactCooldown = v; },
+                    setLastComFuel: (v) => { lastComFuel = v; },
+            aliveChutes: () => aliveChutes(),
+            checkAchievements: (dt) => checkAchievements(dt),
+            isSpectator: () => isSpectator(),
+            lowestCollisionPoint: (a) => lowestCollisionPoint(a),
+            repackChuteIfLanded: () => repackChuteIfLanded(),
+            shipPointWorld: (x, y, a) => shipPointWorld(x, y, a),
+            shipTiltDeg: (a) => shipTiltDeg(a),
+            timeScale: () => timeScale(),
+            shipInfo: () => shipInfo(),
+            toastPush: (o) => toastQueue.push(o),
+            getChuteMinDensity: () => CHUTE_MIN_DENSITY,
+            getChuteArea: () => CHUTE_AREA,
+});
+        const { physicsStep } = _step;
+
         // ==================== 质量模型（燃料会变轻）====================
         // 总质量 = 空船质量 + 燃料质量
         // 加速度 = 推力 / 总质量
@@ -1412,391 +1478,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
 
 
         // ==== 物理更新 ====
-        function physicsStep(dt) {
-            // 输入响应速率按真实时间：高倍时间加速下旋转/油门/加泄油不再被放大
-            // 上百倍（旧实现 100x 下转一圈只要一帧，根本没法控制）。
-            // 物理受力（引力/推力/阻力）仍按游戏时间走。
-            const inputDt = dt / timeScale();
-            // ==== 全毁锁定 ====
-            // 一个活部件都不剩：船已是空壳。熄火、锁死全部操控，弹一次「任务失败」，
-            // 按 R 修复重开。以前这里什么都不做 —— 玩家会开着一艘画不出来的
-            // 「隐形船」继续飞、继续存档。
-            const shipAlive = alivePartCount() > 0;
-            if (shipAlive) {
-                shipTotalLoss = false;
-            } else {
-                rocket.state = 'idle';
-                rocket.throttle = 0;
-                if (!shipTotalLoss) {
-                    shipTotalLoss = true;
-                    settleMission();   // 这一趟攒下的成就当场结算
-                    toastQueue.push({
-                        title: '任 务 失 败',
-                        name: '航天器已完全损毁',
-                        desc: '按 R 修复飞船重新开始',
-                    });
-                }
-            }
 
-            // 旋转放在最前面：停在地上也能先转好方向，再点火起飞
-            if (shipAlive && keys.left) rocket.angle -= ROTATE_SPEED * inputDt;
-            if (shipAlive && keys.right) rocket.angle += ROTATE_SPEED * inputDt;
-            rocket.angle = ((rocket.angle % 360) + 360) % 360;
-
-            // 缩放：按住 [ / ] 持续缩放（和滚轮、双指捏合同一个 zoomBy）
-            if (shipAlive && (keys.zoomIn || keys.zoomOut)) {
-                const zoomFactor = Math.pow(1 + ZOOM_RATE_PER_SEC, dt);
-                if (keys.zoomIn) zoomBy(zoomFactor);
-                if (keys.zoomOut) zoomBy(1 / zoomFactor);
-            }
-
-            // 节流阀：按住 ↑/↓ 调油门，按住 Shift 变成微调
-            const rate = keys.fine ? THROTTLE_FINE_RATE : THROTTLE_RATE;
-            if (shipAlive && keys.throttleUp) rocket.throttle = Math.min(1, rocket.throttle + rate * inputDt);
-            if (shipAlive && keys.throttleDown) rocket.throttle = Math.max(0, rocket.throttle - rate * inputDt);
-            if (shipAlive && keys.fine && (keys.throttleUp || keys.throttleDown)) unlock('fine_tune');
-
-            // 加油 / 卸油：只能停在星球上的时候做（在空中按只会提醒你）
-            if (shipAlive && (keys.refuel || keys.dump)) {
-                if (rocket.landed) {
-                    if (keys.refuel) {
-                        for (const p of aliveTanks()) {
-                            const t = PART_TYPES[p.type];
-                            p.fuel = Math.min(t.fuel, tankFuel(p) + FUEL_FILL_RATE * t.fuel * inputDt);
-                        }
-                        if (totalRatio() >= 0.999) unlock('refuel_full');
-                    }
-                    if (keys.dump) {
-                        const before = totalFuel();
-                        for (const p of aliveTanks()) {
-                            const t = PART_TYPES[p.type];
-                            p.fuel = Math.max(0, tankFuel(p) - FUEL_FILL_RATE * t.fuel * inputDt);
-                        }
-                        stats.dumpedFuel += totalCap() > 0 ? (before - totalFuel()) / totalCap() : 0;
-                        if (stats.dumpedFuel >= 0.5) unlock('dump_half');
-                    }
-                    fuelMsgTimer = 0;
-                } else {
-                    fuelMsgTimer = 2;
-                }
-            }
-            // 引力
-            const g = gravityAt(rocket.x, rocket.y);
-            rocket.vx += g.ax * dt;
-            rocket.vy += g.ay * dt;
-
-            // 发动机烧燃料：油门越大烧得越快；燃料烧完就自动熄火
-            let thrusting = false;
-            if (rocket.state === 'firing' && rocket.throttle > 0) {
-                if (!hasWorkingEngine() || shipInfo().fuelCap <= 0) {
-                    // 发动机已烧毁/撞毁/随断船分离，或油箱全毁：想飞也飞不起来
-                    rocket.state = 'idle';
-                } else if (totalFuel() > 0) {
-                    thrusting = true;
-                    drainFuel(rocket.throttle * dt / FUEL_BURN_SECONDS);
-                    rocket.fuel = totalRatio();   // 兼容镜像（HUD/上报/测试读这个）
-                    if (totalFuel() <= 0.0001) {
-                        rocket.state = 'idle';                          // 没油了，熄火
-                        if (!rocket.landed) unlock('out_of_fuel');      // 在天上烧干 = 弹尽粮绝
-                    }
-                } else {
-                    rocket.state = 'idle';
-                }
-            }
-
-            if (thrusting) {
-                // 推力沿着“船头”方向 (-cos, -sin)，大小 = 满油推力 × 油门 ÷ 当前质量。
-                // 油烧掉一半，飞船就轻了，同样油门能推得更猛 —— 这就是“燃料减少重量也减少”。
-                const a = rocket.angle * Math.PI / 180;
-                const power = thrustAccel(rocket.throttle);
-                rocket.vx += -Math.cos(a) * power * dt;
-                rocket.vy += -Math.sin(a) * power * dt;
-            }
-
-            // ---- 空气阻力：只在大气层内有效，速度越快、密度越大，减速越狠 ----
-            const dens = atmosphereDensity(rocket.x, rocket.y);
-            let heating = 0;
-            chuteDragNow = 0;
-            if (dens > 0) {
-                const sp = Math.hypot(rocket.vx, rocket.vy);
-                if (sp > 1) {
-                    // 阻力始终一致 —— 不管发动机开不开，物理都一样。
-                    // SFS 里没有「点火时阻力打折」这种 hack。
-                    const drag = DRAG_COEF * dens * sp * sp;
-                    rocket.vx -= (rocket.vx / sp) * drag * dt;
-                    rocket.vy -= (rocket.vy / sp) * drag * dt;
-
-                    // ---- 降落伞：每把打开的伞独立提供减速 ----
-                    // 面积 = 单伞面积 × 打开数量；分级系统里各伞可分别展开。
-                    const openChutes = aliveChutes().filter(p => chuteStateOf(p.id) === 'open');
-                    if (openChutes.length > 0 && dens > CHUTE_MIN_DENSITY) {
-                        const chuteDrag = DRAG_COEF * CHUTE_AREA * openChutes.length * dens * sp * sp;
-                        chuteDragNow = chuteDrag;
-                        rocket.vx -= (rocket.vx / sp) * chuteDrag * dt;
-                        rocket.vy -= (rocket.vy / sp) * chuteDrag * dt;
-                    }
-                }
-                // 再入加热辉光：与损毁系统（updateHeat）同一套触发条件——
-                // ①密度足够（>1%）②速度超再入阈值 ③确实在朝地面俯冲。
-                // 旧实现只看速度：上升段也发光、稀薄高空也发光——出现时机错误。
-                // 强度：速度 800→1200 线性爬升，按密度饱和放大（不再 ×3 一步到满）。
-                if (dens > 0.01 && sp > REENTRY_SPEED) {
-                    const rx = rocket.x - planet.x, ry = rocket.y - planet.y;
-                    const r = Math.hypot(rx, ry) || 1;
-                    const radialSpeed = (rocket.vx * rx + rocket.vy * ry) / r;
-                    if (radialSpeed < -20) {   // 真的在朝地面俯冲
-                        heating = Math.min(1, (sp - REENTRY_SPEED) / 400) * Math.min(1, dens * 4);
-                    }
-                }
-            }
-            rocket.heat = heating;
-
-            rocket.x += rocket.vx * dt;
-            rocket.y += rocket.vy * dt;
-
-            // ==== 着陆判定（按碰撞箱，不再把飞船当成一个点）====
-            // 找出整艘船上离星球中心最近的那个点：
-            // 船头朝上垂直落地时是喷口先着地，斜着落是侧面先着地，
-            // 所以船不会插进地里，也不会悬在半空。
-            // 防穿地：一帧位移超过半个船身时，把这一步拆成几个小步走，
-            // 免得高速下落时「一步跨过地面」，直接穿到星球里面去。
-            // 上面已经按整帧加过一次位移了，所以这里先退回来，再按小步重新走。
-            const fullMoveX = rocket.vx * dt;
-            const fullMoveY = rocket.vy * dt;
-            const moveLen = Math.hypot(fullMoveX, fullMoveY);
-            const maxStep = Math.max(4, PART_PX * 0.5);
-            if (moveLen > maxStep) {
-                rocket.x -= fullMoveX;
-                rocket.y -= fullMoveY;
-                const sub = Math.min(16, Math.ceil(moveLen / maxStep));
-                const sdt = dt / sub;
-                for (let i = 0; i < sub; i++) {
-                    rocket.x += rocket.vx * sdt;
-                    rocket.y += rocket.vy * sdt;
-                    const h2 = lowestCollisionPoint(rocket.angle);
-                    if (h2 && h2.dist > 0 && h2.dist < h2.ground) break;
-                }
-            }
-
-            // ---- 观察站碰撞 ----
-            // 和撞地不同：撞建筑不会让飞船「贴上去」，而是弹开 + 扣血。
-            // 观战端不跑物理，跳过。
-            if (!isSpectator()) {
-                try {
-                    const shipPts = SPEC.corners.map(function (p) {
-                        return shipPointWorld(p.x, p.y, rocket.angle);
-                    });
-                    const res = resolveStationCollision(shipPts);
-                    if (res) {
-                        // 推出去
-                        rocket.x += res.x;
-                        rocket.y += res.y;
-                        // 速度反弹：法线方向反转 + 衰减
-                        const len = Math.hypot(res.x, res.y) || 1;
-                        const nx = res.x / len, ny = res.y / len;
-                        const vn = rocket.vx * nx + rocket.vy * ny;
-                        if (vn < 0) {
-                            const REST = 0.28;   // 建筑比地面软一点，吸能
-                            rocket.vx -= (1 + REST) * vn * nx;
-                            rocket.vy -= (1 + REST) * vn * ny;
-                        }
-                        // 撞击伤害（复用撞地那套）
-                        const impactSpeed = Math.hypot(rocket.vx, rocket.vy) + res.dist * 4;
-                        applyImpact(impactSpeed);
-                        if (rocket.state === 'firing' && !rocket._stationHitToast) {
-                            rocket._stationHitToast = true;
-                            toastQueue.push({
-                                title: '撞 到 观 察 站',
-                                name: '喵星地面观察站',
-                                desc: '小心点，那里面有猫在看',
-                            });
-                            setTimeout(function () { rocket._stationHitToast = false; }, 3000);
-                        }
-                    }
-                } catch (e) { /* 碰撞出错不能影响渲染循环 */ }
-            }
-
-            const hit = lowestCollisionPoint(rocket.angle);
-
-            if (hit && hit.dist > 0 && hit.dist < hit.ground) {
-                // 1) 把船整体推回去，让那个碰撞点正好贴在地表
-                const push = hit.ground - hit.dist;
-                const ux = (hit.world.x - planet.x) / hit.dist;   // 从球心指向那个点
-                const uy = (hit.world.y - planet.y) / hit.dist;
-                rocket.x += ux * push;
-                rocket.y += uy * push;
-
-                // 2) 用同一个方向分解速度
-                const nx = -ux, ny = -uy;                        // 指回球心
-                const intoGround = rocket.vx * nx + rocket.vy * ny;   // >0 表示正在往地里扎
-                const slideX = rocket.vx - intoGround * nx;
-                const slideY = rocket.vy - intoGround * ny;
-
-                // 结结实实砸了一下 —— 不管接下来是弹起来还是停住，都算数
-                if (intoGround > 250) unlock('hard_landing');
-
-                // ---- 撞击损毁：撞太狠就震坏 / 炸掉部件，并吃掉一部分速度 ----
-                if (intoGround > DAMAGE_SPEED) {
-                    const blew = applyImpact(intoGround);
-                    if (blew > 0) {
-                        unlock('true_hard_landing');
-                        toastQueue.push({
-                            title: '撞 击 警 报',
-                            name: blew + ' 个部件被撞毁',
-                            desc: '还有 ' + alivePartCount() + ' / ' + shipDef.parts.length + ' 个部件完好',
-                        });
-                    }
-                    // 撞击消耗能量：残骸越破，速度掉得越多
-                    const wreckRatio = 1 - alivePartCount() / Math.max(1, shipDef.parts.length);
-                    const damp = Math.max(0.25, 0.75 - wreckRatio * 0.5);
-                    rocket.vx *= damp;
-                    rocket.vy *= damp;
-                    // 没发动机了就彻底飞不起来
-                    if (!hasWorkingEngine() && rocket.state === 'firing') rocket.state = 'idle';
-                    // 炸断了吗？
-                    if (blew > 0) checkSeparation();
-                }
-
-                // ---- 姿态警告：一碰地就检查，不用等停稳 ----
-                {
-                    const tiltHit = shipTiltDeg(rocket.angle);
-                    if (tiltHit > 55 && intoGround > 1.5) {
-                        if (!rocket._tiltNotified || Date.now() - rocket._tiltNotified > 4000) {
-                            rocket._tiltNotified = Date.now();
-                            toastQueue.push({
-                                title: '姿 态 不 正',
-                                name: '飞船横着砸到地上了',
-                                desc: '倾角 ' + Math.round(tiltHit) + '°，要机头朝上才能稳稳着陆',
-                            });
-                        }
-                    }
-                }
-
-                if (intoGround > 2 && rocket.state !== 'firing') {
-                    // 只要砸到地上就弹一下（以前要 >180 才弹，10~30 的速度
-                    // 直接被判成「稳稳停住」，看起来就是瞬间停）。
-                    // 恢复系数随速度增长：
-                    //   10 → 弹起 0.9 （轻微一跳）  30 → 弹起 4.5（明显一跳）
-                    //  150 → 弹起 67 （摔得狠弹得高）
-                    const restitution = Math.min(0.45, 0.06 + intoGround * 0.003);
-                    // 姿态越歪弹得越猛（不是用「脚」着地）
-                    const tiltB = shipTiltDeg(rocket.angle);
-                    const tiltFactor = 1 + (tiltB / 90) * 1.5;
-                    const bounce = intoGround * restitution * tiltFactor;
-
-                    rocket.vx = slideX * GROUND_FRICTION - bounce * nx;
-                    rocket.vy = slideY * GROUND_FRICTION - bounce * ny;
-
-                    // 弹起来一点就别算着陆
-                    if (bounce > 0.5) rocket.landed = false;
-                } else {
-                    // 没点火、稳稳停在地上：扎向地面的速度归零，
-                    // 贴着地面滑的速度被摩擦慢慢磨掉，但"向外飞"的速度要留着
-                    // —— 不然停在星球上就再也起不来了。
-                    const outSpeed = Math.max(0, -intoGround);
-                    rocket.vx = slideX * GROUND_FRICTION - outSpeed * nx;
-                    rocket.vy = slideY * GROUND_FRICTION - outSpeed * ny;
-
-                    if (!rocket.landed) {
-                        // ---- 姿态判定 ----
-                        // 机头偏离竖直方向多少度：0 = 完全竖直（正常着陆）
-                        //                       >55 = 横躺/倒扣，不算正常着陆
-                        const tilt = shipTiltDeg(rocket.angle);
-
-                        if (tilt > 55) {
-                            // 横着 / 倒扣着砸下来 —— 不是正常着陆，损失大部分能量
-                            rocket.vx = slideX * 0.25;
-                            rocket.vy = slideY * 0.25;
-                            if (Math.hypot(rocket.vx, rocket.vy) > 2.5) {
-                                rocket.landed = false;      // 还在滚
-                            } else {
-                                rocket.landed = true;
-                                if (rocket.state === 'firing') rocket.state = 'idle';
-                                repackChuteIfLanded();
-                            }
-                            if (!rocket._tiltNotified || Date.now() - rocket._tiltNotified > 4000) {
-                                rocket._tiltNotified = Date.now();
-                                toastQueue.push({
-                                    title: '姿 态 不 正',
-                                    name: '飞船横着砸到地上了',
-                                    desc: '倾角 ' + Math.round(tilt) + '°，要机头朝上才能稳稳着陆',
-                                });
-                            }
-                        } else {
-                            // 正常着陆（倾角 <= 55°）
-                            rocket.landed = true;
-                            if (rocket.state === 'firing') rocket.state = 'idle';
-                            repackChuteIfLanded();
-
-                            // ---- 着陆成就（倾角越大越严格）----
-                            if (tilt < 30) {
-                                if (intoGround < 20) unlock('soft_landing');    // 轻轻落下
-                                if (intoGround < 5) unlock('no_scratch');       // 毫发无伤
-                            } else if (intoGround < 20) {
-                                toastQueue.push({
-                                    title: '勉 强 着 陆',
-                                    name: '倾角 ' + Math.round(tilt) + '°',
-                                    desc: '机头没朝上，下次注意姿态',
-                                });
-                            }
-                            if (alivePartCount() < shipDef.parts.length / 2) unlock('survive_wreck');  // 残骸归来
-                            if (rocket.fuel < 0.05) unlock('low_fuel_land');// 快没油了还能落回来
-                            if (stats.escaped) unlock('homing_cat');        // 飞出去又自己回来了
-                            if (Math.hypot(rocket.x - stats.launchX, rocket.y - stats.launchY) > 3000) {
-                                unlock('round_trip');                       // 落点离起飞点很远
-                            }
-                            stats.escaped = false;
-
-                            // 着陆结算：这一趟任务里拿到的成就一次性揭晓
-                            settleMission();
-                        }
-                    }
-                }
-            } else {
-                // 离开地面 = 自由飞行
-                rocket.landed = false;
-            }
-
-            // 质心随燃料变化：油烧掉，重心会往船头偏（真实火箭也是这样）。
-            // 只在燃料真变了时重算 —— 100x 滑行时这里每帧要白跑 260 次。
-            if (totalFuel() !== lastComFuel) {
-                SPEC.com = shipCenterOfMass(shipDef, SPEC, q => tankFuel(q));
-                lastComFuel = totalFuel();
-            }
-
-            // 失控的航天器（惯性飞行，不能操控）
-            updateDerelicts(dt);
-            collideVessels();
-
-            // 边界保护：飞出行星系统太远时给个提示，别让玩家莫名其妙一直飘
-            {
-                const r = Math.hypot(rocket.x - planet.x, rocket.y - planet.y);
-                const farLimit = planet.radius * 60;
-                if (r > farLimit && !stats.escapedFar) {
-                    stats.escapedFar = true;
-                    toastQueue.push({
-                        title: '脱 离 引 力 范 围',
-                        name: '你飞出了行星系统',
-                        desc: '没有回头路了 —— 回不去的话按 R 重开这一趟',
-                    });
-                } else if (r < farLimit * 0.8) {
-                    stats.escapedFar = false;
-                }
-            }
-
-            // 再入加热（主船）
-            updateHeat(dt, mainView);
-            updateDebris(dt);
-            // 主船的撞击冷却要随时间恢复。
-            // 以前这里减的是另一个没人用的 impactCooldown，而 applyImpact 用的是
-            // 每艘船自己的 v._impactCooldown —— 主船这个值一旦被设成 0.35 就永远不归零，
-            // 于是第一次撞击之后，后面所有撞击都被判成「还在冷却」而免疫，船就撞不坏了。
-            mainView._impactCooldown = Math.max(0, mainView._impactCooldown - dt);
-            if (impactCooldown > 0) impactCooldown -= dt;
-
-            // 成就检查（横幅计时已移到渲染循环：用真实时间，不受时间倍率影响）
-            checkAchievements(dt);
-        }
 
         // ==================== 画飞船（按部件逐块绘制）====================
         // 船的坐标：以「最底下那条边」为 y=0，向上为正，和造船厂一致。

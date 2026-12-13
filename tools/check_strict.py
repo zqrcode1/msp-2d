@@ -57,8 +57,18 @@ def check_strict(path):
 
 
 # 常见严格模式问题（静态扫描，补充 node）
+#
+# 【getXxx() 赋值有四种形式，必须全查】
+#   这个坑踩了三次（physics.js / input.js / step.js 各一次）：
+#     getXxx() = v      给函数调用赋值
+#     getXxx() += v     —— 容易漏
+#     getXxx() -= v     —— 最容易漏！step.js 就栽在这个
+#     getXxx() *= v     —— 同理
+#   node --check 不查（非严格模式允许这种写法），只在浏览器加载时炸，
+#   表现为「黑屏但 UI 还在」（因为 UI 是 HTML，模块加载失败不影响它）。
 PATTERNS = [
-    (r"\bget\w+\(\)\s*=[^=]", "给函数调用赋值（getXxx() = ... 是非法 left-hand side）"),
+    (r"\bget\w+\(\)\s*=[^=]", "给函数调用赋值（getXxx() = ...）"),
+    (r"\bget\w+\(\)\s*[+\-*/]=", "给函数调用复合赋值（getXxx() += / -= / *= ...）"),
     (r"^\s*\w+\s*=\s*[^=]", None),   # 太宽泛，跳过
     (r"\bwith\s*\(", "严格模式禁用 with"),
     (r"\bdelete\s+\w+\s*;", "严格模式禁止 delete 裸变量"),
