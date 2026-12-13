@@ -24,6 +24,7 @@ import { placeStation, getStation, drawStation, resolveStationCollision,
          hitsStation } from './world/station.js';
 import { makePhysics } from './game/physics.js';
 import { makeVesselSystem } from './game/vessel.js';
+import { makeInput } from './game/input.js';
 import { drawShipPart, chuteAnchor } from './render/shipParts.js';
 import { unlock, settleMission, updateAchievementToast, toggleAchievementPanel,
          resetToasts, toastQueue, achieved, achievements,
@@ -755,6 +756,44 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             alivePartCount, hasWorkingEngine, hasWorkingCapsule,
         } = _vessel;
 
+        // ==================== 输入（js/game/input.js）====================
+        const _input = makeInput({
+            rocket, camera, getKeys: () => keys,
+            getPaused: () => paused, setPaused: (v) => { paused = v; },
+            getTimeScaleIdx: () => timeScaleIdx, setTimeScaleIdx: (v) => { timeScaleIdx = v; },
+            getTouchPanelOn: () => touchPanelOn, setTouchPanelOn: (v) => { touchPanelOn = v; },
+            getNetMode: () => netMode, getMyRole: () => myRole,
+            getChuteStates: () => chuteStates,
+            getShipDef: () => shipDef, getDestroyed: () => destroyed,
+            toggleEngine: () => toggleEngine(),
+            cycleTimeScale: (dir) => cycleTimeScale(dir),
+            togglePauseMenu: () => togglePauseMenu(),
+            toggleChute: () => toggleChute(),
+            hasChute: () => hasChute(),
+            activateNextStage: () => activateNextStage(),
+            splitVessel: (axial) => splitVessel(axial),
+            cycleVessel: (dir) => cycleVessel(dir),
+            activateVessel: (id) => activateVessel(id),
+            toggleBgm: () => toggleBgm(),
+            toggleAchievementPanel: () => toggleAchievementPanel(),
+            setFuelRatio: (r) => setFuelRatio(r),
+            drainFuel: (dt) => drainFuel(dt),
+            repackChuteIfLanded: () => repackChuteIfLanded(),
+            isSpectator: () => isSpectator(),
+            toast: (o) => toastQueue.push(o),
+            showCoopInfo: () => showCoopInfo(),
+            showHelp: () => showHelp && showHelp(),
+            touchControlsEl,
+            ZOOM_RATE_PER_SEC, THROTTLE_RATE, THROTTLE_FINE_RATE, ROTATE_SPEED,
+            PLANET_RADIUS_M,
+        });
+
+        const {
+            spectatorAllows, onKeyDown, onKeyUp,
+            applyTouchPanel, toggleTouchPanel,
+            zoomBy, pointerDistance, endPointer,
+        } = _input;
+
         // ==================== 质量模型（燃料会变轻）====================
         // 总质量 = 空船质量 + 燃料质量
         // 加速度 = 推力 / 总质量
@@ -1194,62 +1233,11 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         const keys = { left: false, right: false, throttleUp: false, throttleDown: false, fine: false, refuel: false, dump: false, zoomIn: false, zoomOut: false };
 
         // 观战端：除了音乐、成就、协同面板，其它按键一律不生效
-        function spectatorAllows(code) {
-            return code === 'KeyM' || code === 'KeyC' || code === 'KeyT' || code === 'KeyS' || code === 'KeyL';
-        }
 
-        function onKeyDown(e) {
-            // ESC 开/关暂停菜单：放最顶上、观战白名单之前——观战端也要能
-            // 开菜单（音乐/成就/协同/回主菜单）；菜单开着时游戏键全部失效，
-            // 防止隔山打牛（隔菜单空格分级、点火）。
-            if (e.code === 'Escape') {
-                if (!e.repeat) togglePauseMenu();
-                return;
-            }
-            if (paused) return;
-            if (isSpectator() && !spectatorAllows(e.code)) return;
-            if (e.code === 'KeyA') { keys.left = true; return; }
-            if (e.code === 'KeyD') { keys.right = true; return; }
-            if (e.code === 'ArrowUp') { keys.throttleUp = true; e.preventDefault(); return; }
-            if (e.code === 'ArrowDown') { keys.throttleDown = true; e.preventDefault(); return; }
-            if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { keys.fine = true; return; }
-            // 燃料：+ 加油、- 卸油（按住会持续加减）
-            if (e.code === 'Equal' || e.code === 'NumpadAdd') { keys.refuel = true; return; }
-            if (e.code === 'Minus' || e.code === 'NumpadSubtract') { keys.dump = true; return; }
-            // 缩放：[ 缩小、] 放大（按住会持续缩放）
-            if (e.code === 'BracketLeft') { keys.zoomOut = true; return; }
-            if (e.code === 'BracketRight') { keys.zoomIn = true; return; }
-            if (e.repeat) return;   // 单次动作键不吃键盘自动重复：长按 . 不该连跳几十档
-            if (e.code === 'KeyC') { toggleAchievementPanel(); return; }
-            if (e.code === 'KeyM') { toggleBgm(); return; }
-            if (e.code === 'KeyR') { respawnOnGround(); return; }
-            // 时间加速：逗号减速、句号加速（T 已经被「触控面板」占用）
-            if (e.code === 'Comma') { cycleTimeScale(-1); return; }
-            if (e.code === 'Period') { cycleTimeScale(1); return; }
-            if (e.code === 'KeyT') { toggleTouchPanel(); return; }
-            if (e.code === 'KeyV') cycleVessel();
-            if (e.code === 'Space') {
-                e.preventDefault();   // 防止空格滚动页面
-                activateNextStage();
-                return;
-            }
-            if (e.code === 'KeyP') toggleChute();
-            if (e.code === 'KeyE') toggleEngine();
-            if (e.code === 'KeyS') saveGame();
-            if (e.code === 'KeyL') loadGame();
-        }
 
-        function onKeyUp(e) {
-            if (e.code === 'KeyA') keys.left = false;
-            if (e.code === 'KeyD') keys.right = false;
-            if (e.code === 'ArrowUp') keys.throttleUp = false;
-            if (e.code === 'ArrowDown') keys.throttleDown = false;
-            if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.fine = false;
-            if (e.code === 'Equal' || e.code === 'NumpadAdd') keys.refuel = false;
-            if (e.code === 'Minus' || e.code === 'NumpadSubtract') keys.dump = false;
-            if (e.code === 'BracketLeft') keys.zoomOut = false;
-            if (e.code === 'BracketRight') keys.zoomIn = false;
-        }
+
+
+
 
         // 键盘和屏幕按键都走这两个函数，两条输入路径永远一致
         window.addEventListener('keydown', onKeyDown);
@@ -1325,15 +1313,9 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             if (savedTouch === '0') touchPanelOn = false;
         } catch (e) {}
 
-        function applyTouchPanel() {
-            if (touchControlsEl) touchControlsEl.style.display = touchPanelOn ? 'block' : 'none';
-        }
 
-        function toggleTouchPanel() {
-            touchPanelOn = !touchPanelOn;
-            try { localStorage.setItem('msp2d-touch-v2', touchPanelOn ? '1' : '0'); } catch (e) {}
-            applyTouchPanel();
-        }
+
+
 
         applyTouchPanel();
 
@@ -1364,22 +1346,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             rocket.landed = false;
         }
 
-        // ==== 缩放（滚轮，或键盘 - / =）====
-        // 缩放。步进是「自适应」的：缩得越小，每步跨度越大。
-        // 不然从 0.5 缩到 0.012 要滚 35 次，手都要断了。
-        // 做法：把 factor 相对 1 的偏差按当前缩放级别放大。
-        function zoomBy(factor) {
-            const span = Math.log(camera.maxZoom / camera.minZoom);
-            // 当前处在整个缩放范围的位置（0 = 最近，1 = 最远）
-            const depth = Math.log(camera.zoom / camera.minZoom) / span;
-            const boost = 1 + depth * 6;            // 越远步子越大
-            const f = 1 + (factor - 1) * boost;
-            camera.zoom = Math.max(camera.minZoom, Math.min(camera.maxZoom, camera.zoom * f));
-            // 放宽判定：缩放范围跨了 500 倍，浮点误差会累积，
-            // 用 1e-6 这种绝对值判「到底了」根本判不到。
-            // 改成按范围比例判：到了最小值的 1.02 倍以内就算到底。
-            if (camera.zoom <= camera.minZoom * 1.02) unlock('zoom_min');
-        }
+
 
         canvas.addEventListener('wheel', (e) => {
             e.preventDefault();
@@ -1392,13 +1359,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         let pinchStartDist = 0;
         let pinchStartZoom = 1;
 
-        function pointerDistance() {
-            const pts = [...activePointers.values()];
-            if (pts.length < 2) return 0;
-            const dx = pts[0].x - pts[1].x;
-            const dy = pts[0].y - pts[1].y;
-            return Math.sqrt(dx * dx + dy * dy);
-        }
+
 
         canvas.addEventListener('pointerdown', (e) => {
             activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1420,10 +1381,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             }
         });
 
-        function endPointer(e) {
-            activePointers.delete(e.pointerId);
-            if (activePointers.size < 2) pinchStartDist = 0;
-        }
+
         canvas.addEventListener('pointerup', endPointer);
         canvas.addEventListener('pointercancel', endPointer);
         canvas.addEventListener('pointerleave', endPointer);
