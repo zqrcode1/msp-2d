@@ -1,9 +1,9 @@
 {
-  "version": "1.0.1",
+  "version": "1.0.2",
   "released": "2026-12-14",
   "zip": "https://zqrcode1.github.io/msp-2d/msp2d.zip",
-  "patch": "https://zqrcode1.github.io/msp-2d/msp2d-patch-1.0.0.zip",
-  "patchFrom": "1.0.0",
-  "notes": "重构：main.js 从 3757 行减到 2092 行（-44%），拆出 vessel/physics/step/save/hud/input/worldLayer/starfield 等模块。功能无变化，行为完全一致。",
+  "patch": "https://zqrcode1.github.io/msp-2d/msp2d-patch-1.0.1.zip",
+  "patchFrom": "1.0.1",
+  "notes": "修复观察站碰撞：圆顶原来不在碰撞框里，飞船能穿过楼顶。现在碰撞框覆盖主体 + 圆顶。另：主模块重构（main.js 3757 -> 1743 行）。",
   "minSupported": "0.0.0"
 }
