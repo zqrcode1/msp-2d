@@ -1180,6 +1180,49 @@ test('[守卫] 渲染循环无帧错误（开伞/分级/切船后仍每帧完整
            '切船后渲染循环仍有帧错误');
 });
 
+// ============================================================
+// 观察站碰撞（圆顶也在碰撞框里）
+// ============================================================
+console.log('\n== 观察站碰撞 ==');
+const stMod = await import('../../js/world/station.js');
+
+test('[观察站] 圆顶区域也能挡住飞船（画出来 = 碰得到）', () => {
+    // 回归：碰撞框原来只到 BODY_H（主体），但 drawStation 在主体顶上
+    // 还画了圆顶（domeR = BODY_W * 0.34）和天线。那段高度不在碰撞框里，
+    // 飞船能从「楼顶」穿过去 —— 玩家看到的就是「穿墙」。
+    resetToGround();
+    const st = stMod.getStation();
+    assert(st && st.placed, '观察站应已摆好');
+
+    const box = stMod.stationBox();
+    const a2 = (st.angle - 90) * Math.PI / 180;
+    const ux = Math.sin(a2), uy = -Math.cos(a2);   // 上
+    const rx = Math.cos(a2), ry = Math.sin(a2);    // 右
+
+    // 在「局部坐标」里放一个 14×14 的船方块
+    function quadAt(lx, ly) {
+        return [
+            { x: st.x + (lx - 7) * rx + (ly - 7) * ux, y: st.y + (lx - 7) * ry + (ly - 7) * uy },
+            { x: st.x + (lx + 7) * rx + (ly - 7) * ux, y: st.y + (lx + 7) * ry + (ly - 7) * uy },
+            { x: st.x + (lx + 7) * rx + (ly + 7) * ux, y: st.y + (lx + 7) * ry + (ly + 7) * uy },
+            { x: st.x + (lx - 7) * rx + (ly + 7) * ux, y: st.y + (lx - 7) * ry + (ly + 7) * uy },
+        ];
+    }
+    const domeR = box.bodyW * 0.34;
+
+    // 主体中部：命中
+    assert(stMod.hitsStation(quadAt(0, 30)), '主体中部应命中');
+
+    // 圆顶（主体顶之上、domeR 高度以内）：必须命中
+    const domeY = box.bodyH + domeR * 0.5;
+    assert(stMod.hitsStation(quadAt(0, domeY)),
+           '圆顶区域应命中（画出来的楼顶必须碰得到）');
+
+    // 圆顶之上很高：不该命中
+    assert(!stMod.hitsStation(quadAt(0, box.bodyH + domeR + 200)),
+           '圆顶上方 200px 不该命中');
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');

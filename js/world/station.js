@@ -29,6 +29,11 @@ const LEG_H = 12;             // 支架腿高度
 // 碰撞箱：主体 + 圆顶，不含支架腿（腿太细，碰不上不合理）
 const BODY_W = STATION_W * 0.86;
 const BODY_H = STATION_H - LEG_H;
+// 圆顶半径（要和 drawStation 里的 domeR 保持一致）
+const DOME_R = BODY_W * 0.34;
+// 碰撞框总高 = 主体 + 圆顶。画出来的楼顶在 BODY_H + DOME_R，
+// 碰撞框必须同样高 —— 否则飞船能从圆顶位置穿过去（玩家看到的就是穿墙）。
+const HIT_TOP = BODY_H + DOME_R;
 
 // ==================== 状态 ====================
 
@@ -89,11 +94,17 @@ function stationCorners() {
     const cos = Math.cos(a2), sin = Math.sin(a2);
 
     // 局部坐标：x 向右，y 向上（0 = 建筑底部中线）
+    //
+    // 【碰撞框必须盖住画出来的东西】
+    //   drawStation 画的主体是 bw x bh，但顶上还有一个圆顶（domeR = bw * 0.34）
+    //   和天线（13 px）。原来碰撞框只到 BODY_H，圆顶和天线完全在框外 ——
+    //   玩家看到的「楼顶」可以穿过去，表现为「飞船穿墙」。
+    //   这里把圆顶高度一起算进碰撞框。
     const local = [
         [-BODY_W / 2, 0],
         [ BODY_W / 2, 0],
-        [ BODY_W / 2, BODY_H],
-        [-BODY_W / 2, BODY_H],
+        [ BODY_W / 2, HIT_TOP],
+        [-BODY_W / 2, HIT_TOP],
     ];
 
     return local.map(function (p) {
@@ -207,7 +218,7 @@ export function resolveStationCollision(corners) {
         if (ly > maxLy) maxLy = ly;
     }
 
-    // 站的矩形（局部）：x ∈ [-halfW, halfW]，y ∈ [0, BODY_H]
+    // 站的矩形（局部）：x ∈ [-halfW, halfW]，y ∈ [0, HIT_TOP]
     const halfW = BODY_W / 2;
 
     // ---- 四个方向推出各自需要多少 ----
@@ -216,11 +227,11 @@ export function resolveStationCollision(corners) {
     //           需要 (maxLx - (-halfW)) = maxLx + halfW
     //   往右推：船的左边缘(minLx) 要移到 +halfW -> halfW - minLx
     //   往下推：船的顶边缘(maxLy) 要移到 0     -> maxLy
-    //   往上推：船的底边缘(minLy) 要移到 BODY_H -> BODY_H - minLy
+    //   往上推：船的底边缘(minLy) 要移到 HIT_TOP -> HIT_TOP - minLy
     const toLeft = maxLx + halfW;
     const toRight = halfW - minLx;
     const toDown = maxLy;
-    const toUp = BODY_H - minLy;
+    const toUp = HIT_TOP - minLy;
 
     // 只在**真正重叠**的方向里挑最小的推移量。
     // 如果某个方向算出负数，说明那个方向本来就没重叠，不能选它。
