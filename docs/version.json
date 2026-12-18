@@ -1,9 +1,9 @@
 {
-  "version": "1.0.0",
-  "released": "2026-11-28",
+  "version": "1.0.1",
+  "released": "2026-12-14",
   "zip": "https://zqrcode1.github.io/msp-2d/msp2d.zip",
   "patch": "https://zqrcode1.github.io/msp-2d/msp2d-patch-1.0.0.zip",
   "patchFrom": "1.0.0",
-  "notes": "喵星贴图重做（梯度噪声 + 山体阴影）、地形系统与地形碰撞、零件形状重做（控制舱梯形 + 单舷窗、降落伞梯形、发动机扁匣 + 梯形喷管）、零件抗撞击削弱到 45%。更新时自动保护存档并在失败时回滚。",
+  "notes": "重构：main.js 从 3757 行减到 2092 行（-44%），拆出 vessel/physics/step/save/hud/input/worldLayer/starfield 等模块。功能无变化，行为完全一致。",
   "minSupported": "0.0.0"
 }
