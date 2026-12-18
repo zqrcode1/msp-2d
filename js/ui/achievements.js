@@ -163,3 +163,69 @@ export function toggleAchievementPanel() {
     achievementPanelEl.style.display = achievementPanelOpen ? 'block' : 'none';
 }
 
+
+// ==================== 成就判定（每帧调用）====================
+//
+// 【为什么放这里】
+//   这段要读起飞状态（速度/高度/是否着陆）→ 更新 stats → unlock 成就。
+//   逻辑全在「什么算一次成就」上，和 ui/achievements.js 的 unlock 是一套。
+//
+// 【依赖】
+//   rocket / planet / stats / GRAVITY_MU / surfaceAltitudePx / unlock
+//   全部由外部传入（main.js 是唯一调用方）。
+
+export function checkAchievements(dt, ctx) {
+    const {
+        rocket, planet, getStats, GRAVITY_MU,
+        surfaceAltitudePx, unlock,
+    } = ctx;
+
+    function checkAchievements(dt) {
+        const rx = rocket.x - planet.x;
+        const ry = rocket.y - planet.y;
+        const r = Math.sqrt(rx * rx + ry * ry) || 1;
+        const alt = surfaceAltitudePx();   // 量到船底，和 HUD 一致
+        const speed = Math.sqrt(rocket.vx * rocket.vx + rocket.vy * rocket.vy);
+        const ang = Math.atan2(ry, rx);
+
+        if (speed > getStats().maxSpeed) getStats().maxSpeed = speed;
+        if (alt > getStats().maxAlt) getStats().maxAlt = alt;
+        if (getStats().maxSpeed >= 300) unlock('speed_300');
+        if (getStats().maxSpeed >= 600) unlock('speed_600');
+        if (getStats().maxAlt >= 1000) unlock('alt_1000');
+        if (getStats().maxAlt >= 5000) unlock('alt_5000');
+
+        // 逃逸：能量 ≥ 0，而且必须真的是往外飞。
+        // （不然一头扎向地面的俯冲也算能量 ≥ 0，那就成"撞地逃逸"了）
+        const radialSpeed = (rocket.vx * rx + rocket.vy * ry) / r;
+        if (speed * speed / 2 - GRAVITY_MU / r >= 0 && radialSpeed > 0) {
+            getStats().escaped = true;
+            unlock('escape');
+        }
+
+        if (!rocket.landed) {
+            let da = ang - getStats().lastAngle;
+            while (da > Math.PI) da -= 2 * Math.PI;
+            while (da < -Math.PI) da += 2 * Math.PI;
+            getStats().sweep += Math.abs(da);
+            if (getStats().sweep >= Math.PI * 2) {
+                getStats().sweep -= Math.PI * 2;
+                getStats().orbits += 1;
+                unlock('orbit');
+                if (getStats().orbits >= 3) unlock('orbit3');
+                if (getStats().orbits >= 5) unlock('orbit5');
+            }
+            // 悬停：离地 200px 上下 20px 保持 3 秒
+            if (Math.abs(alt - 200) < 20) {
+                getStats().hoverTime += dt;
+                if (getStats().hoverTime >= 3) unlock('hover_king');
+            } else {
+                getStats().hoverTime = 0;
+            }
+        } else {
+            getStats().sweep = 0;
+            getStats().hoverTime = 0;
+        }
+        getStats().lastAngle = ang;
+    }
+}

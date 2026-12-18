@@ -32,10 +32,11 @@ import { makeWorldLayer } from './render/worldLayer.js';
 import { makeStationPlace } from './world/stationPlace.js';
 import { makeLaunch } from './world/launch.js';
 import { makeShipRender } from './render/shipRender.js';
+import { makeNet } from './net/sync.js';
 import { drawShipPart, chuteAnchor } from './render/shipParts.js';
 import { unlock, settleMission, updateAchievementToast, toggleAchievementPanel,
          resetToasts, toastQueue, achieved, achievements,
-    exportAchievements, importAchievements } from './ui/achievements.js';
+    exportAchievements, importAchievements, checkAchievements } from './ui/achievements.js';
 import { GAME_VERSION, checkForUpdate, applyUpdate, serverSupportsUpdate } from './ui/update.js';
 import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu.js';
 
@@ -188,42 +189,6 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         }
 
         // 观战端：把服务器来的状态插值到当前帧，画面才顺滑
-        function applyRemoteWorld() {
-            const now = performance.now();
-            const stale = (now - lastRecvAt) > REMOTE_TIMEOUT_MS;
-
-            if (!remoteNext) {
-                if (stale) hud.innerText = "等待操控端连接...";
-                return;
-            }
-            const t = Math.min(1, (now - remoteRecvTime) / POLL_INTERVAL_MS);
-            const a = remotePrev && remotePrev.rocket ? remotePrev.rocket : remoteNext.rocket;
-            const b = remoteNext.rocket;
-            const lerp = (p, q) => p + (q - p) * t;
-
-            // 角度走最短弧，避免从 359° 转到 1° 时整圈乱转
-            let da = b.angle - a.angle;
-            while (da > 180) da -= 360;
-            while (da < -180) da += 360;
-
-            rocket.x = lerp(a.x, b.x);
-            rocket.y = lerp(a.y, b.y);
-            rocket.vx = b.vx; rocket.vy = b.vy;
-            rocket.angle = ((a.angle + da * t) % 360 + 360) % 360;
-            rocket.throttle = b.throttle;
-            rocket.fuel = b.fuel;
-            rocket.state = b.state;
-            rocket.landed = b.landed;
-
-            if (remoteNext.camera) {
-                camera.x = lerp(camera.x, remoteNext.camera.x);
-                camera.y = lerp(camera.y, remoteNext.camera.y);
-                camera.zoom = lerp(camera.zoom, remoteNext.camera.zoom);
-            }
-            if (typeof remoteNext.orbits === "number" && remoteNext.orbits > stats.orbits) {
-                stats.orbits = remoteNext.orbits;
-            }
-        }
 
         // ==================== 背景音乐：miaosic / Higher ====================
         const bgm = new Audio('miaosic/BGM-Higher.mp3');
@@ -655,6 +620,11 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         } = _hud;
 
         // ==================== 物理步进（js/game/step.js）====================
+        const _achCtx = {
+            rocket, planet, getStats: () => stats, GRAVITY_MU,
+            surfaceAltitudePx: () => surfaceAltitudePx(),
+            unlock: (id) => unlock(id),
+        };
         const _step = makeStep({
             rocket,
             getShipDef: () => shipDef, getSpec: () => SPEC,
@@ -705,7 +675,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             setImpactCooldown: (v) => { impactCooldown = v; },
                     setLastComFuel: (v) => { lastComFuel = v; },
             aliveChutes: () => aliveChutes(),
-            checkAchievements: (dt) => checkAchievements(dt),
+            checkAchievements: (dt) => checkAchievements(dt, _achCtx),
             isSpectator: () => isSpectator(),
             lowestCollisionPoint: (a) => lowestCollisionPoint(a),
             repackChuteIfLanded: () => repackChuteIfLanded(),
@@ -823,6 +793,18 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         });
         const { drawShip, drawChute } = _shipRender;
 
+        // ==================== 网络同步（js/net/sync.js）====================
+        const _net = makeNet({
+            rocket, camera, getStats: () => stats,
+            getRemoteNext: () => remoteNext, setRemoteNext: (v) => { remoteNext = v; },
+            getRemotePrev: () => remotePrev, setRemotePrev: (v) => { remotePrev = v; },
+            getRemoteRecvTime: () => remoteRecvTime, setRemoteRecvTime: (v) => { remoteRecvTime = v; },
+            getLastRecvAt: () => lastRecvAt, setLastRecvAt: (v) => { lastRecvAt = v; },
+            hudEl: hud,
+            REMOTE_TIMEOUT_MS, POLL_INTERVAL_MS,
+        });
+        const { applyRemoteWorld } = _net;
+
         // ==================== 质量模型（燃料会变轻）====================
         // 总质量 = 空船质量 + 燃料质量
         // 加速度 = 推力 / 总质量
@@ -864,54 +846,6 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         };
 
         // 每个物理步都会检查一遍
-        function checkAchievements(dt) {
-            const rx = rocket.x - planet.x;
-            const ry = rocket.y - planet.y;
-            const r = Math.sqrt(rx * rx + ry * ry) || 1;
-            const alt = surfaceAltitudePx();   // 量到船底，和 HUD 一致
-            const speed = Math.sqrt(rocket.vx * rocket.vx + rocket.vy * rocket.vy);
-            const ang = Math.atan2(ry, rx);
-
-            if (speed > stats.maxSpeed) stats.maxSpeed = speed;
-            if (alt > stats.maxAlt) stats.maxAlt = alt;
-            if (stats.maxSpeed >= 300) unlock('speed_300');
-            if (stats.maxSpeed >= 600) unlock('speed_600');
-            if (stats.maxAlt >= 1000) unlock('alt_1000');
-            if (stats.maxAlt >= 5000) unlock('alt_5000');
-
-            // 逃逸：能量 ≥ 0，而且必须真的是往外飞。
-            // （不然一头扎向地面的俯冲也算能量 ≥ 0，那就成"撞地逃逸"了）
-            const radialSpeed = (rocket.vx * rx + rocket.vy * ry) / r;
-            if (speed * speed / 2 - GRAVITY_MU / r >= 0 && radialSpeed > 0) {
-                stats.escaped = true;
-                unlock('escape');
-            }
-
-            if (!rocket.landed) {
-                let da = ang - stats.lastAngle;
-                while (da > Math.PI) da -= 2 * Math.PI;
-                while (da < -Math.PI) da += 2 * Math.PI;
-                stats.sweep += Math.abs(da);
-                if (stats.sweep >= Math.PI * 2) {
-                    stats.sweep -= Math.PI * 2;
-                    stats.orbits += 1;
-                    unlock('orbit');
-                    if (stats.orbits >= 3) unlock('orbit3');
-                    if (stats.orbits >= 5) unlock('orbit5');
-                }
-                // 悬停：离地 200px 上下 20px 保持 3 秒
-                if (Math.abs(alt - 200) < 20) {
-                    stats.hoverTime += dt;
-                    if (stats.hoverTime >= 3) unlock('hover_king');
-                } else {
-                    stats.hoverTime = 0;
-                }
-            } else {
-                stats.sweep = 0;
-                stats.hoverTime = 0;
-            }
-            stats.lastAngle = ang;
-        }
 
         // 每个部件的当前温度
         let partTemp = {};
