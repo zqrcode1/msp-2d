@@ -30,6 +30,7 @@ import { makeStep } from './game/step.js';
 import { makeSave } from './game/save.js';
 import { makeWorldLayer } from './render/worldLayer.js';
 import { makeStationPlace } from './world/stationPlace.js';
+import { makeLaunch } from './world/launch.js';
 import { drawShipPart, chuteAnchor } from './render/shipParts.js';
 import { unlock, settleMission, updateAchievementToast, toggleAchievementPanel,
          resetToasts, toastQueue, achieved, achievements,
@@ -280,29 +281,6 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             debris: [],                                             // 与 debris 按下标对齐
         };
 
-        function snapInterp() {
-            // curr → prev，然后把当前逻辑状态采样为 curr。角度解回绕（±180 内）。
-            const shift = (e, x, y, a) => {
-                e.px = e.cx; e.py = e.cy; e.pa = e.ca;
-                e.cx = x; e.cy = y; e.ca = a;
-                if (e.ca - e.pa > 180) e.ca -= 360;
-                else if (e.ca - e.pa < -180) e.ca += 360;
-            };
-            shift(interp.rocket, rocket.x, rocket.y, rocket.angle);
-            for (const v of vessels) {
-                let e = interp.vessels.get(v.id);
-                if (!e) {
-                    interp.vessels.set(v.id, { px: v.x, py: v.y, pa: v.angle, cx: v.x, cy: v.y, ca: v.angle });
-                    continue;
-                }
-                shift(e, v.x, v.y, v.angle);
-            }
-            if (interp.debris.length !== debris.length) {
-                interp.debris = debris.map(d => ({ px: d.x, py: d.y, cx: d.x, cy: d.y }));
-            } else {
-                for (let i = 0; i < debris.length; i++) shift(interp.debris[i], debris[i].x, debris[i].y, 0);
-            }
-        }
 
         function resetInterp() {
             // 传送后归位：prev = curr = 当前逻辑状态（下一帧起重新积累）
@@ -493,63 +471,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 都要扫 60 个角度，帧时间会被拖长，影响按帧数推演的回归测试。
         let _launchAngleCache = null;
 
-        function findLaunchAngle() {
-            if (_launchAngleCache !== null) return _launchAngleCache;
-            if (typeof isTerrainReady !== 'function' || !isTerrainReady()) return 0;
 
-            // 在 0..360 里找一个平坦的陆地
-            let best = 0, bestScore = -Infinity;
-            for (let deg = 0; deg < 360; deg += 6) {
-                const h = heightAtAngle(deg, 0);
-                const biome = biomeAtAngle(deg, 0);
-                // 不要水面
-                if (isWater(biome)) continue;
-                // 偏好低海拔（平地），远离海岸线一点点
-                const score = -Math.abs(h - 0.06);
-                if (score > bestScore) { bestScore = score; best = deg; }
-            }
-            _launchAngleCache = best;
-            return best;
-        }
-
-        function placeOnSurface(offsetDeg) {
-            // 每艘船都从「陆地上的平地」起飞 —— 地形就一套，角度也固定
-            const baseDeg = (offsetDeg === undefined || offsetDeg === null)
-                ? findLaunchAngle()
-                : offsetDeg;
-
-            rocket.x = planet.x;
-            rocket.y = planet.y - planet.radius;
-            if (baseDeg) {
-                // 发射台被占：位置绕球心旋转挪开，机头保持垂直于当地表面
-                const rad = baseDeg * Math.PI / 180;
-                const cosO = Math.cos(rad), sinO = Math.sin(rad);
-                const rx = rocket.x - planet.x, ry = rocket.y - planet.y;
-                rocket.x = planet.x + rx * cosO - ry * sinO;
-                rocket.y = planet.y + rx * sinO + ry * cosO;
-                rocket.angle = ((rocket.angle + baseDeg) % 360 + 360) % 360;
-            }
-            for (let i = 0; i < 8; i++) {
-                const hit = lowestCollisionPoint(rocket.angle);
-                if (!hit || hit.dist <= 0) break;
-                const push = hit.dist - hit.ground;
-                if (Math.abs(push) < 0.01) break;
-                const ux = (hit.world.x - planet.x) / hit.dist;
-                const uy = (hit.world.y - planet.y) / hit.dist;
-                rocket.x -= ux * push;
-                rocket.y -= uy * push;
-            }
-            rocket.vx = 0;
-            rocket.vy = 0;
-            rocket.landed = true;
-
-            // 观察站跟着发射场走，摆在飞船旁边。
-            // 【为什么用「世界像素」而不是「角度」】
-            //   星球半径 250 万 px，1° 就是 43 公里 —— 用角度偏移的话
-            //   观察站会跑到 130 公里外，zoom=1 时根本看不见。
-            //   这里直接按世界像素偏开，保证它在玩家的初始视野里。
-            placeStationNear(planet, rocket.x, rocket.y, rocket.angle);
-        }
 
         // 把观察站摆在飞船旁边
         //
@@ -879,6 +801,17 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // ==================== 观察站摆位（js/world/stationPlace.js）====================
         const _stationPlace = makeStationPlace();
         const { placeStationNear } = _stationPlace;
+
+        // ==================== 发射台（js/world/launch.js）====================
+        const _launch = makeLaunch({
+            rocket,
+            getInterp: () => interp, getVessels: () => vessels, getDebris: () => debris,
+            getLaunchAngleCache: () => _launchAngleCache,
+            setLaunchAngleCache: (v) => { _launchAngleCache = v; },
+            lowestCollisionPoint: (a) => lowestCollisionPoint(a),
+            placeStationNear: (p, x, y, a) => placeStationNear(p, x, y, a),
+        });
+        const { placeOnSurface, findLaunchAngle, snapInterp } = _launch;
 
         // ==================== 质量模型（燃料会变轻）====================
         // 总质量 = 空船质量 + 燃料质量
