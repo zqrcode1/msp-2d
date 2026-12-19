@@ -1,9 +1,9 @@
 {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "released": "2026-12-14",
   "zip": "https://zqrcode1.github.io/msp-2d/msp2d.zip",
-  "patch": "https://zqrcode1.github.io/msp-2d/msp2d-patch-1.0.1.zip",
-  "patchFrom": "1.0.1",
-  "notes": "修复观察站碰撞：圆顶原来不在碰撞框里，飞船能穿过楼顶。现在碰撞框覆盖主体 + 圆顶。另：主模块重构（main.js 3757 -> 1743 行）。",
+  "patch": "https://zqrcode1.github.io/msp-2d/msp2d-patch-1.0.2.zip",
+  "patchFrom": "1.0.2",
+  "notes": "新增：右键点击单个零件 —— 只开关这一台发动机 / 这一把降落伞。另：修复游戏内版本号一直显示 1.0.0 的问题（GAME_VERSION 与 version.json 不同步）。",
   "minSupported": "0.0.0"
 }

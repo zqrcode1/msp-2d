@@ -62,6 +62,43 @@ def should_skip(path):
     return False
 
 
+def sync_version():
+    """
+    把 docs/version.json 的版本号同步进 js/ui/update.js 的 GAME_VERSION。
+
+    【为什么打包时要做这件事】
+      版本号有两份：官网的 version.json（更新源）和游戏里的 GAME_VERSION
+      （自己比对用）。漏改后者 → 游戏永远显示旧版本、「检测到新版本」弹个不停。
+      v1.0.1 / v1.0.2 就是这么漏的。打包时自动对齐，省得再忘。
+    """
+    import io as _io
+    import json as _json
+    import re as _re
+
+    vpath = os.path.join(SITE_DIR, "version.json")
+    upath = os.path.join(GAME_DIR, "js", "ui", "update.js")
+    if not os.path.exists(vpath) or not os.path.exists(upath):
+        return
+    try:
+        with _io.open(vpath, "r", encoding="utf-8") as f:
+            latest = _json.load(f).get("version", "")
+        with _io.open(upath, "r", encoding="utf-8") as f:
+            src = f.read()
+        m = _re.search(r"(export const GAME_VERSION = ')([^']+)(';)", src)
+        if not m or not latest:
+            return
+        if m.group(2) == latest:
+            print("  版本号一致: %s" % latest)
+            return
+        old = m.group(2)
+        src = src[:m.start(2)] + latest + src[m.end(2):]
+        with _io.open(upath, "w", encoding="utf-8") as f:
+            f.write(src)
+        print("  版本号同步: GAME_VERSION %s -> %s" % (old, latest))
+    except Exception as e:
+        print("  ⚠️  版本号同步失败: %s" % e)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="from_rev", default="a0fc162")
@@ -75,6 +112,10 @@ def main():
     print("=" * 48)
     print("  基线: %s" % args.from_rev)
     print("  目标: %s" % args.to_rev)
+    print()
+
+    # ---- 0. 版本号对齐（更新源 version.json -> 游戏内 GAME_VERSION）----
+    sync_version()
     print()
 
     # ---- 1. 找改动文件 ----
