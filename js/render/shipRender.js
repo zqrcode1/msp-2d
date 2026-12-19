@@ -19,14 +19,20 @@ import { drawShipPart, chuteAnchor } from './shipParts.js';
 export function makeShipRender(deps) {
     const {
         getShipDef, getDestroyed, getSpec, chuteStateOf,
+        // 鼠标停在零件菜单里的某一项时，这里会返回那个零件的 id →
+        //   drawShip 给它画一圈高亮描边，能看清点的是哪个
+        getHighlightPartId,
+        // 这台发动机有没有在出力（「只点一台」时只给它在喷口画火焰）
+        engineOn,
     } = deps;
 
-    function drawShip(c, engineOn, now) {
+    function drawShip(c, shipFiring, now) {
         const spec = getSpec();
         const P = PART_PX;
         // 中轴、底面在船体本地坐标里的位置
         const midX = spec.centerX * P;        // 中轴（格 → 像素）
         const bottomLocal = spec.box.maxY * P; // 底面在本地坐标的 y（向下为正）
+        const hlId = typeof getHighlightPartId === 'function' ? getHighlightPartId() : null;
 
         for (const p of getShipDef().parts) {
             const t = PART_TYPES[p.type];
@@ -38,11 +44,23 @@ export function makeShipRender(deps) {
             const w = t.w * P;
             const h = t.h * P;
             drawShipPart(c, p.type, t, x, y, w, h, chuteAnchor(getShipDef(), p));
+
+            // 【高亮】鼠标停在菜单里某个零件上时，船体上这个零件描一圈蓝边
+            if (hlId === p.id) {
+                c.save();
+                c.strokeStyle = 'rgba(120, 200, 255, 0.95)';
+                c.lineWidth = Math.max(1.5, P * 0.18);
+                c.strokeRect(x - 1, y - 1, w + 2, h + 2);
+                c.restore();
+            }
         }
 
         // 点火时在发动机喷口画火焰
-        if (engineOn) {
-            const engines = getShipDef().parts.filter(p => p.type === 'engine' && !getDestroyed().has(p.id));
+        // 【逐台】只给「真在出力」的发动机画（菜单里点开的那一台）
+        if (shipFiring) {
+            const engines = getShipDef().parts.filter(p =>
+                p.type === 'engine' && !getDestroyed().has(p.id)
+                && (typeof engineOn === 'function' ? engineOn(p) : true));
             const flick = 0.75 + Math.random() * 0.45;
             for (const p of engines) {
                 const cx = (p.x + PART_TYPES.engine.w / 2) * P - midX;

@@ -1418,6 +1418,61 @@ test('[菜单] 零件条里的每个零件带 data-part-id（可点中）', () =
     resetToGround();
 });
 
+test('[菜单] 点「点火」只点这一台，其它发动机保持关闭', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '双引擎', parts: [
+        { id: 'h0', type: 'capsule', x: 0, y: 0 },
+        { id: 'h1', type: 'engine', x: 0, y: 4 },
+        { id: 'h2', type: 'engine', x: 0, y: 8 },
+    ]});
+    env.pumpFrames(2);
+
+    const engines = t.shipDef.parts.filter(p => p.type === 'engine');
+    assert(engines.length === 2, '应有 2 台发动机');
+
+    const full = t.thrustAccel(1);   // 两台都开时的推力（不含整船 state 判断）
+    assert(full > 0, '两台都开应有推力');
+
+    // 菜单里点火第一台 → 只这一台出力
+    t.toggleEngineOne(engines[0]);
+    assert(t.rocket.state === 'firing', '整船应进入点火状态');
+    assert(t.engineActive(engines[0]) === true, '点的那台应在出力');
+    assert(t.engineActive(engines[1]) === false, '另一台应保持关闭');
+    assert(t.thrustAccel(1) < full, '推力应小于两台全开（只一台工作）');
+
+    // 再点第二台的点火 → 只第二台
+    t.toggleEngineOne(engines[1]);
+    assert(t.engineActive(engines[0]) === false, '点第二台时第一台应被关掉');
+    assert(t.engineActive(engines[1]) === true, '第二台应在出力');
+
+    resetToGround();
+});
+
+test('[菜单] 鼠标悬停菜单项时，船体对应零件高亮', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '悬停测试', parts: [
+        { id: 'q0', type: 'capsule', x: 0, y: 0 },
+        { id: 'q1', type: 'engine', x: 0, y: 4 },
+    ]});
+    env.pumpFrames(2);
+
+    const engine = t.shipDef.parts.find(p => p.type === 'engine');
+    const menu = env.elements.get('part-menu');
+    t.openPartMenu(engine, { getBoundingClientRect: () => ({ left: 100, bottom: 200 }) });
+
+    const fakeEv = { target: { closest: (sel) => sel === '.menu-item' ? {} : null } };
+    menu.onmouseover(fakeEv);
+    assert(t.highlightPartId === engine.id, '悬停应高亮对应的零件');
+
+    menu.onmouseout(fakeEv);
+    assert(t.highlightPartId === null, '移开应取消高亮');
+
+    t.closePartMenu();
+    assert(t.highlightPartId === null, '关菜单应清掉高亮');
+
+    resetToGround();
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');

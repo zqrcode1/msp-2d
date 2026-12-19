@@ -791,6 +791,9 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             getDestroyed: () => destroyed,
             getSpec: () => SPEC,
             chuteStateOf: (id) => chuteStateOf(id),
+            // 鼠标停在菜单里的零件上时，船体对应零件要高亮
+            getHighlightPartId: () => highlightPartId,
+            engineOn: (p) => engineOn(p),
         });
         const { drawShip, drawChute } = _shipRender;
 
@@ -1226,17 +1229,23 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                     engineStates[p.id] !== false);
                 if (!anyOn) rocket.state = 'idle';
             } else {
-                // —— 没在出力 → 点火（整船也一起点火）
-                engineStates[part.id] = true;
+                // —— 没在出力 → 点火：只点这一台，其它发动机保持关闭。
+                //    （用户要的是「菜单点哪台就只烧哪台」）
+                //    整船还是要点火状态才会真的飞：
+                //      rocket.state = 'firing'（总开关），
+                //      engineStates：这一台 true，其余全部 false。
+                for (const p of shipDef.parts) {
+                    if (p.type !== 'engine') continue;
+                    if (destroyed.has(p.id) || severed.has(p.id)) continue;
+                    engineStates[p.id] = (p.id === part.id);
+                }
                 if (rocket.state !== 'firing') {
                     toggleEngine();     // 复用整船点火逻辑（含解锁成就、重置撞击预算）
                 }
                 toastQueue.push({
                     title: '发 动 机 点 火',
                     name: '这一台已启动',
-                    desc: rocket.state === 'firing'
-                        ? '它会和其它发动机一起出力'
-                        : '整船也一起点火了',
+                    desc: '只点这一台，其它发动机保持关闭',
                 });
             }
             invalidateShipCache();
@@ -1253,6 +1262,9 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         //   P = 所有伞一起开/切，E = 整船点火/关机 —— 没法单独控制某一个零件。
         //   菜单就能做到「只动这一台」，而且能看清当前状态。
         let currentMenuPartId = null;
+        // 鼠标停在菜单里的零件上时，船体上对应那个零件要高亮。
+        //   null = 没有高亮。drawShip 会用它加一圈描边。
+        let highlightPartId = null;
 
         function closePartMenu() {
             if (partMenuEl) {
@@ -1260,6 +1272,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 partMenuEl.innerHTML = '';
             }
             currentMenuPartId = null;
+            highlightPartId = null;      // 关菜单也把高亮清掉
         }
 
         // 在 anchor 元素下方弹出菜单（anchor 是零件条里的那个 .p 元素）
@@ -1306,6 +1319,18 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             const r = anchorEl.getBoundingClientRect();
             partMenuEl.style.left = Math.max(4, r.left) + 'px';
             partMenuEl.style.top = (r.bottom + 6) + 'px';
+
+            // 鼠标停在菜单项上 → 船体上对应的零件高亮（好让你看清点的是哪个）
+            partMenuEl.onmouseover = (ev) => {
+                if (ev.target.closest && ev.target.closest('.menu-item')) {
+                    highlightPartId = part.id;
+                }
+            };
+            partMenuEl.onmouseout = (ev) => {
+                if (ev.target.closest && ev.target.closest('.menu-item')) {
+                    highlightPartId = null;
+                }
+            };
 
             // 菜单里的点击（一次绑定：用 onclick 属性省得反复 addEventListener）
             partMenuEl.onclick = (ev) => {
@@ -2060,5 +2085,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             // 零件菜单（点零件条里的零件 → 弹出菜单）
             openPartMenu, closePartMenu,
             get currentMenuPartId() { return currentMenuPartId; },
+            // 鼠标悬停在菜单项上时，船体上对应的零件会高亮（drawShip 用它描边）
+            get highlightPartId() { return highlightPartId; },
+            set highlightPartId(v) { highlightPartId = v; },
             resetToasts,   // 测试用：清掉正在显示 + 排队中的全部横幅
         };
