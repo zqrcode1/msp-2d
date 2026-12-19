@@ -122,7 +122,10 @@ function renderPartsBar() {
         else if (ratio < 0.6) cls = 'hurt';
 
         const hpTxt = dead ? '' : '<span class="hp">' + Math.round(ratio * 100) + '%</span>';
-        html += '<span class="p ' + cls + '"><span class="dot"></span>' + t.name + hpTxt + '</span>';
+        // 【可点击】data-part-id 让 main.js 的点击处理器知道点的是哪个零件
+        //   （原来零件条 pointer-events:none，看得到点不了）
+        html += '<span class="p ' + cls + '" data-part-id="' + p.id + '" data-part-type="' + p.type + '">'
+            + '<span class="dot"></span>' + t.name + hpTxt + '</span>';
     }
 
     html += '<span class="summary">' + alive + '/' + total;

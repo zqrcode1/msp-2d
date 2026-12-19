@@ -954,14 +954,13 @@ test('暂停中物理冻结：点火后暂停位置不动，恢复后继续上�
 test('菜单开着时游戏键全部失效（防隔山打牛），恢复后生效', () => {
     resetToGround();
     t.onKeyDown(ESC_DOWN);                  // 暂停
-    t.onKeyDown({ code: 'KeyE', repeat: false, preventDefault() {} });
-    assert(rocket.state !== 'firing', '暂停中不应能点火');
     const achEl = env.elements.get('achievement-panel');
     t.onKeyDown({ code: 'KeyC', repeat: false, preventDefault() {} });
     assert(achEl.style.display !== 'block', '暂停中不应能打开成就面板');
     t.onKeyDown(ESC_DOWN);                  // 恢复
     assert(t.paused === false, '再按 ESC 应恢复');
-    t.onKeyDown({ code: 'KeyE', repeat: false, preventDefault() {} });
+    // 点火现在走「零件菜单」（E 键已移除），用 toggleEngine() 直接测
+    t.toggleEngine();
     assert(rocket.state === 'firing', '恢复后点火应生效');
     t.onKeyDown({ code: 'KeyC', repeat: false, preventDefault() {} });
     assert(achEl.style.display === 'block', '恢复后成就面板应能打开');
@@ -1314,6 +1313,66 @@ test('[右键] 坐标拾取：点中部件中心能返回它', () => {
 
     // 点在很远处不该命中
     assert(t.pickPartAt(0, 0) === null, '远处不该命中任何部件');
+
+    resetToGround();
+});
+
+// ============================================================
+// 零件菜单（点零件条里的零件 → 弹出菜单，取代 P / E 键）
+// ============================================================
+console.log('\n== 零件菜单 ==');
+
+test('[菜单] 点零件条里的零件能弹出菜单，内容正确', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '菜单测试船', parts: [
+        { id: 'm0', type: 'capsule', x: 0, y: 0 },
+        { id: 'm1', type: 'chute', x: 0, y: 4 },
+        { id: 'm2', type: 'engine', x: 0, y: 8 },
+    ]});
+    env.pumpFrames(2);
+
+    const engine = t.shipDef.parts.find(p => p.type === 'engine');
+    const chute = t.shipDef.parts.find(p => p.type === 'chute');
+    const menu = env.elements.get('part-menu');
+    const anchor = { getBoundingClientRect: () => ({ left: 100, bottom: 200 }) };
+
+    // 发动机菜单
+    t.openPartMenu(engine, anchor);
+    assert(menu.classList.contains('open'), '发动机菜单应打开');
+    assert(t.currentMenuPartId === engine.id, '菜单应记住点的是哪台发动机');
+    assert(menu.innerHTML.includes('熄火') || menu.innerHTML.includes('点火'),
+           '菜单里应有发动机的开关项');
+
+    // 降落伞菜单
+    t.openPartMenu(chute, anchor);
+    assert(menu.classList.contains('open'), '降落伞菜单应打开');
+    assert(t.currentMenuPartId === chute.id, '菜单应记住点的是哪把伞');
+    assert(menu.innerHTML.includes('展开') || menu.innerHTML.includes('切断'),
+           '菜单里应有降落伞的开关项');
+
+    // 关闭
+    t.closePartMenu();
+    assert(!menu.classList.contains('open'), '关闭后菜单应隐藏');
+    assert(t.currentMenuPartId === null, '关闭后应忘掉当前零件');
+
+    resetToGround();
+});
+
+test('[菜单] 零件条里的每个零件带 data-part-id（可点中）', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '零件条测试', parts: [
+        { id: 'n0', type: 'capsule', x: 0, y: 0 },
+        { id: 'n1', type: 'chute', x: 0, y: 4 },
+        { id: 'n2', type: 'engine', x: 0, y: 8 },
+    ]});
+    env.pumpFrames(3);
+
+    const bar = env.elements.get('parts-bar');
+    const html = bar.innerHTML || '';
+    for (const p of t.shipDef.parts) {
+        assert(html.includes('data-part-id="' + p.id + '"'),
+               '零件条里应有 ' + p.id + ' 的 data-part-id（这样才知道点的是哪个）');
+    }
 
     resetToGround();
 });

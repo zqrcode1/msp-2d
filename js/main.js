@@ -878,6 +878,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // 顶部「本航天器还剩什么零件」
         const partsBarEl = document.getElementById('parts-bar');
         const stageStackEl = document.getElementById('stage-stack');
+        // 零件操作菜单（点零件条里的某个零件时弹出）
+        const partMenuEl = document.getElementById('part-menu');
 
 
 
@@ -1156,9 +1158,9 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
 
         // 【右键单个零件】切换「这一台」发动机的开关。
         //   注意这和「整船点火」是两回事：
-        //     rocket.state  = 'firing' / 'idle'   —— 整船总开关（E 键）
+        //     rocket.state  = 'firing' / 'idle'   —— 整船总开关（点火/关机按钮）
         //     engineStates[partId] = false        —— 这一台被单独关掉
-        //   右键点一台 → 它开/关；其它发动机不受影响。
+        //   从零件菜单点一台 → 它开/关；其它发动机不受影响。
         //   如果整船是 idle，光开一台也不会有推力（总开关关着）。
         function toggleEngineOne(part) {
             if (!part || part.type !== 'engine') return false;
@@ -1169,7 +1171,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 toastQueue.push({
                     title: '发 动 机 关 闭',
                     name: '这一台已熄火',
-                    desc: '其它发动机照常工作；右键再点一次可以重新点火',
+                    desc: '其它发动机照常工作；从零件菜单再点一次可以重新点火',
                 });
             } else {
                 engineStates[part.id] = true;
@@ -1178,12 +1180,111 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                     name: '这一台已启动',
                     desc: rocket.state === 'firing'
                         ? '它会和其它发动机一起出力'
-                        : '整船还是关机状态 —— 按 E 才会真正起飞',
+                        : '整船还是关机状态 —— 在零件菜单里点火才会真正起飞',
                 });
             }
             invalidateShipCache();
             return true;
         }
+
+        // ==================== 零件菜单（取代 P / E 键）====================
+        // 点顶部「零件条」里的某个零件 → 在它下面弹出菜单，列出能对它做的事：
+        //   发动机：点火 / 熄火（只这一台）
+        //   降落伞：展开 / 切断（只这一把）
+        // 点空白处 / 按 Esc 关闭。
+        //
+        // 【为什么不再用 P / E 键】
+        //   P = 所有伞一起开/切，E = 整船点火/关机 —— 没法单独控制某一个零件。
+        //   菜单就能做到「只动这一台」，而且能看清当前状态。
+        let currentMenuPartId = null;
+
+        function closePartMenu() {
+            if (partMenuEl) {
+                partMenuEl.classList.remove('open');
+                partMenuEl.innerHTML = '';
+            }
+            currentMenuPartId = null;
+        }
+
+        // 在 anchor 元素下方弹出菜单（anchor 是零件条里的那个 .p 元素）
+        function openPartMenu(part, anchorEl) {
+            if (!partMenuEl || !part) return;
+            const t = PART_TYPES[part.type];
+            if (!t) return;
+
+            // 只给「能操作」的零件弹菜单（发动机 / 降落伞）
+            const isEngine = part.type === 'engine';
+            const isChute = part.type === 'chute';
+            if (!isEngine && !isChute) return;
+
+            const dead = destroyed.has(part.id) || severed.has(part.id);
+            let html = '<div class="menu-title">' + t.name + (dead ? '（已损毁）' : '') + '</div>';
+
+            if (isEngine) {
+                const on = !dead && engineOn(part);
+                html += '<div class="menu-item" data-act="engine-toggle">'
+                    + '<span class="mi-icon">' + (on ? '🔥' : '⭕') + '</span>'
+                    + (on ? '熄火' : '点火')
+                    + '</div>';
+                html += '<div class="menu-hint">'
+                    + (on ? '关掉这一台，其它发动机不受影响' : '只开这一台（整船还得在点火状态）')
+                    + '</div>';
+            } else {
+                const st = dead ? 'cut' : chuteStateOf(part.id);
+                const label = st === 'open' ? '切断' : (st === 'packed' ? '展开' : '重新包好');
+                html += '<div class="menu-item" data-act="chute-toggle">'
+                    + '<span class="mi-icon">' + (st === 'open' ? '✂️' : '🪂') + '</span>'
+                    + label
+                    + '</div>';
+                html += '<div class="menu-hint">'
+                    + (st === 'open' ? '切断这一把伞' : (st === 'packed' ? '展开这一把伞' : '落地后才能重新包好'))
+                    + '</div>';
+            }
+
+            partMenuEl.innerHTML = html;
+            partMenuEl.classList.add('open');
+            currentMenuPartId = part.id;
+
+            // 定位到零件下方（用 getBoundingClientRect + 窗口滚动）
+            const r = anchorEl.getBoundingClientRect();
+            partMenuEl.style.left = Math.max(4, r.left) + 'px';
+            partMenuEl.style.top = (r.bottom + 6) + 'px';
+
+            // 菜单里的点击（一次绑定：用 onclick 属性省得反复 addEventListener）
+            partMenuEl.onclick = (ev) => {
+                const item = ev.target.closest && ev.target.closest('.menu-item');
+                if (!item) return;
+                const act = item.getAttribute('data-act');
+                if (act === 'engine-toggle') toggleEngineOne(part);
+                else if (act === 'chute-toggle') toggleChuteOne(part);
+                closePartMenu();
+            };
+        }
+
+        // 点顶部零件条里的某个零件 → 开菜单
+        partsBarEl.addEventListener('click', (ev) => {
+            const chip = ev.target.closest && ev.target.closest('.p');
+            if (!chip) return;
+            const id = chip.getAttribute('data-part-id');
+            const part = shipDef.parts.find(p => p.id === id);
+            if (!part) return;
+            openPartMenu(part, chip);
+        });
+
+        // 点别处 / 按 Esc 关菜单
+        document.addEventListener('click', (ev) => {
+            if (!partMenuEl) return;
+            if (partMenuEl.classList.contains('open')
+                && !partMenuEl.contains(ev.target)
+                && !(ev.target.closest && ev.target.closest('#parts-bar'))) {
+                closePartMenu();
+            }
+        });
+        window.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape' && partMenuEl && partMenuEl.classList.contains('open')) {
+                closePartMenu();
+            }
+        });
 
 
 
@@ -1890,5 +1991,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             // 右键单个零件（只动这一台/这一把）
             toggleChuteOne, toggleEngineOne, pickPartAt,
             get engineStates() { return engineStates; },
+            // 零件菜单（点零件条里的零件 → 弹出菜单）
+            openPartMenu, closePartMenu,
+            get currentMenuPartId() { return currentMenuPartId; },
             resetToasts,   // 测试用：清掉正在显示 + 排队中的全部横幅
         };

@@ -61,7 +61,7 @@
         /* ==================== 部件栏 ==================== */
         /* 跟在数据面板下面；chips 由 js/main.js 生成（class 名固定） */
         #parts-bar {
-            pointer-events: none; white-space: nowrap;
+            pointer-events: auto; white-space: nowrap;
             width: max-content; max-width: min(720px, calc(100vw - 20px));
             display: flex; align-items: center; gap: 5px;
             font-family: var(--sans); font-size: 12px;
@@ -76,7 +76,17 @@
             display: inline-flex; align-items: center; gap: 5px;
             padding: 2px 8px; border-radius: 3px;
             border: 1px solid; line-height: 1.5; font-size: 11.5px;
+            /* 可点击：点开「这个零件」的操作菜单（发动机/降落伞） */
+            cursor: pointer;
+            transition: background .12s, border-color .12s, transform .12s;
         }
+        #parts-bar .p:hover {
+            /* 鼠标移到哪个零件，哪个就高亮 —— 让人知道点的是它 */
+            background: rgba(120, 200, 255, .16);
+            border-color: rgba(120, 200, 255, .75);
+            transform: translateY(-1px);
+        }
+        #parts-bar .p:active { transform: translateY(0); }
         #parts-bar .p .dot { width: 7px; height: 7px; border-radius: 50%; }
         #parts-bar .p .hp { font-family: var(--mono); font-size: 10px; opacity: .75; }
         /* 完好 */
@@ -99,6 +109,45 @@
             border-left: 1px solid var(--line-soft);
         }
         #parts-bar .warn { color: var(--red); font-weight: 600; }
+
+        /* ==================== 零件操作菜单 ==================== */
+        /* 点零件条里的某个零件 → 在它下面弹出「能对这个零件做什么」的小菜单。
+           取代了原来的 P / E 键（那是批量/整船的开关，不能单独控制一个零件）。 */
+        #part-menu {
+            position: absolute; z-index: 20;
+            display: none;
+            min-width: 150px;
+            background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+            box-shadow: var(--shadow);
+            background-image: var(--scan);
+            padding: 6px;
+            font-family: var(--sans); font-size: 12px;
+            color: #cfe3f5;
+        }
+        #part-menu.open { display: block; }
+        #part-menu .menu-title {
+            font-size: 11px; color: #8fb4dc;
+            padding: 2px 6px 6px;
+            border-bottom: 1px solid var(--line-soft);
+            margin-bottom: 4px;
+        }
+        #part-menu .menu-item {
+            display: flex; align-items: center; gap: 8px;
+            padding: 6px 8px; border-radius: 3px;
+            cursor: pointer;
+            transition: background .12s;
+        }
+        #part-menu .menu-item:hover {
+            background: rgba(120, 200, 255, .16);
+            color: #fff;
+        }
+        #part-menu .menu-item .mi-icon { font-size: 13px; }
+        #part-menu .menu-item.muted { opacity: .45; cursor: default; }
+        #part-menu .menu-item.muted:hover { background: transparent; color: inherit; }
+        #part-menu .menu-hint {
+            font-size: 10.5px; color: #7f93a8;
+            padding: 4px 8px 2px; line-height: 1.5;
+        }
 
         /* ==================== 右上：时间倍率胶囊 + 系统按钮 ==================== */
         #top-buttons {
@@ -479,6 +528,9 @@
         <div id="hud"></div>
         <div id="parts-bar"></div>
     </div>
+
+    <!-- 零件操作菜单（点零件条里的某个零件时弹出） -->
+    <div id="part-menu"></div>
 
     <!-- 左右竖条：填充由 JS 写内联样式，容器/刻度/边框在这里 -->
     <div id="throttle-bar"><div id="throttle-fill"></div></div>

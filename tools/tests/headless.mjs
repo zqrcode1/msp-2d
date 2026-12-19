@@ -26,9 +26,18 @@ function makeCtxStub() {
 }
 
 function makeElement(id) {
+    // classList 用真实现（Set 存），否则菜单开合这种「靠 class 判断状态」
+    // 的代码在测试里永远返回 false。
+    const classes = new Set();
+    const classList = {
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c)),
+        contains: (c) => classes.has(c),
+        toggle: (c) => (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true)),
+    };
     return {
         id, style: {}, innerText: '', className: '',
-        classList: { add: noop, remove: noop, contains: () => false },
+        classList,
         addEventListener: noop, removeEventListener: noop,
         appendChild: noop, focus: noop,
         width: 0, height: 0,

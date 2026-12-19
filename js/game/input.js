@@ -73,8 +73,9 @@ function onKeyDown(e) {
         activateNextStage();
         return;
     }
-    if (e.code === 'KeyP') toggleChute();
-    if (e.code === 'KeyE') toggleEngine();
+    // 【P / E 键已移除】降落伞和发动机改为「左下零件列表 → 左键点开菜单」。
+    //   原来 P = 全部伞一起开/切，E = 整船点火/关机。
+    //   现在按零件菜单逐个操作（见 main.js 的 toggleChuteOne / toggleEngineOne）。
     if (e.code === 'KeyS') saveGame();
     if (e.code === 'KeyL') loadGame();
 }
