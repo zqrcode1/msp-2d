@@ -56,6 +56,7 @@ export function makePhysics(deps) {
         alivePartCountFn,
         hasWorkingCapsuleFn,
         surfaceAltPxFn,    // 离地高度
+        engineOn,          // 这台发动机是否在工作（右键可单独关掉）
     } = deps;
 
 // 每个燃料箱部件自带油量 p.fuel（0~容量）。发动机抽全船所有油箱
@@ -118,7 +119,21 @@ function shipMass() {
 
 function thrustAccel(throttle) {
     const m = shipMass();
-    return m > 0 ? shipInfoFn().thrust * Math.max(0, Math.min(1, throttle)) / m : 0;
+    if (m <= 0) return 0;
+    // 【逐台开关】推力按「还在工作的发动机」累加，不再用 shipInfo().thrust
+    //   —— 因为 shipInfo 里把所有发动机的推力加在一起，没法表达
+    //   「这台关了、那台还开着」。
+    //   右键点发动机就是改 engineStates[partId]。
+    let thrust = 0;
+    for (const p of getShipDef().parts) {
+        if (p.type !== 'engine') continue;
+        if (getDestroyed().has(p.id) || getSevered().has(p.id)) continue;
+        if (!engineOn(p)) continue;          // 被手动关掉的
+        const t = PART_TYPES[p.type];
+        if (!t) continue;
+        thrust += t.thrust;
+    }
+    return thrust * Math.max(0, Math.min(1, throttle)) / m;
 }
 
 function initPartTemp() {

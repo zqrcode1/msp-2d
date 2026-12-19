@@ -490,6 +490,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             alivePartCountFn:     (v) => alivePartCount(v),
             hasWorkingCapsuleFn:  (v) => hasWorkingCapsule(v),
             surfaceAltPxFn: () => surfaceAltitudePx(),
+            engineOn: (p) => engineOn(p),
         });
 
         // 接回本地名字（测试和后面的代码都按这些名字调用）
@@ -1153,6 +1154,37 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             rocket.landed = false;
         }
 
+        // 【右键单个零件】切换「这一台」发动机的开关。
+        //   注意这和「整船点火」是两回事：
+        //     rocket.state  = 'firing' / 'idle'   —— 整船总开关（E 键）
+        //     engineStates[partId] = false        —— 这一台被单独关掉
+        //   右键点一台 → 它开/关；其它发动机不受影响。
+        //   如果整船是 idle，光开一台也不会有推力（总开关关着）。
+        function toggleEngineOne(part) {
+            if (!part || part.type !== 'engine') return false;
+            if (destroyed.has(part.id) || severed.has(part.id)) return false;
+            const on = engineOn(part);
+            if (on) {
+                engineStates[part.id] = false;
+                toastQueue.push({
+                    title: '发 动 机 关 闭',
+                    name: '这一台已熄火',
+                    desc: '其它发动机照常工作；右键再点一次可以重新点火',
+                });
+            } else {
+                engineStates[part.id] = true;
+                toastQueue.push({
+                    title: '发 动 机 点 火',
+                    name: '这一台已启动',
+                    desc: rocket.state === 'firing'
+                        ? '它会和其它发动机一起出力'
+                        : '整船还是关机状态 —— 按 E 才会真正起飞',
+                });
+            }
+            invalidateShipCache();
+            return true;
+        }
+
 
 
         canvas.addEventListener('wheel', (e) => {
@@ -1174,6 +1206,71 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 pinchStartDist = pointerDistance();
                 pinchStartZoom = camera.zoom;
             }
+        });
+
+        // ==================== 右键单个零件 ====================
+        // 右键点中船上的某个部件 → 只操作那一个（降落伞：开/切；发动机：点火/熄火）。
+        // 和 P / E 的「批量」分开：P 是所有伞一起，E 是整船总开关。
+        //
+        // 【坐标换算】
+        //   渲染时做的变换是：
+        //     translate(canvasW/2, canvasH/2) → scale(zoom) → translate(-camera.x, -camera.y)
+        //   所以世界里的一点 (wx, wy) 落在屏幕的：
+        //     screenX = canvasW/2 + (wx - camera.x) * zoom
+        //   反过来：
+        //     wx = camera.x + (screenX - canvasW/2) / zoom
+        //   screenX 用相对画布的像素（clientX - rect.left）。
+        //
+        // 【怎么判断点中哪个部件】
+        //   部件在船体「本地坐标」里是一块矩形（格坐标 × PART_PX）。
+        //   船体本地坐标系：
+        //     x 向右（0 = 中轴），y 向上（0 = 船底）
+        //   画的时候船被 translate(rr.x, rr.y) + rotate((angle-90)) + translate(-com)。
+        //   所以先把鼠标点反向变换到「以质心为原点、已旋转」的坐标，
+        //   再按质点系算回本地矩形，逐个比对。
+        function pickPartAt(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            const sx = clientX - rect.left;
+            const sy = clientY - rect.top;
+            // 屏幕 → 世界
+            const wx = camera.x + (sx - canvasW / 2) / camera.zoom;
+            const wy = camera.y + (sy - canvasH / 2) / camera.zoom;
+
+            // 世界 → 船的本地坐标（质心为原点，已旋转）
+            const a = (rocket.angle - 90) * Math.PI / 180;
+            const dx = wx - rocket.x, dy = wy - rocket.y;
+            const lx = dx * Math.cos(a) + dy * Math.sin(a);    // 沿船体「右」
+            const ly = -dx * Math.sin(a) + dy * Math.cos(a);   // 沿船体「上」
+
+            // 本地坐标里每个部件的矩形（和 drawShip 用同一套换算）
+            const P = PART_PX;
+            const spec = SPEC;
+            const comX = spec.com.x, comY = spec.com.y;
+            for (const p of shipDef.parts) {
+                if (destroyed.has(p.id) || severed.has(p.id)) continue;
+                const t = PART_TYPES[p.type];
+                if (!t) continue;
+                // drawShip 里的本地像素坐标（左上角为原点，y 向下）
+                const px = p.x * P - spec.centerX * P;
+                const py = spec.box.maxY * P - (p.y + t.h) * P;
+                const pw = t.w * P, ph = t.h * P;
+                // 转换到「质心为原点」的坐标
+                const x0 = px - comX, y0 = py - comY;
+                // 命中判定
+                if (lx >= x0 && lx <= x0 + pw && ly >= y0 && ly <= y0 + ph) {
+                    return p;
+                }
+            }
+            return null;
+        }
+
+        // 右键：阻止浏览器菜单，然后按命中部件切换
+        canvas.addEventListener('contextmenu', (ev) => {
+            if (ev.preventDefault) ev.preventDefault();
+            const part = pickPartAt(ev.clientX, ev.clientY);
+            if (!part) return;
+            if (part.type === 'chute') toggleChuteOne(part);
+            else if (part.type === 'engine') toggleEngineOne(part);
         });
 
         canvas.addEventListener('pointermove', (e) => {
@@ -1201,6 +1298,18 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         const CHUTE_MIN_DENSITY = 0.004;  // 密度低于 0.4% 时伞基本没用
         let chuteStates = {};             // { 部件id: packed/open/cut }
         let chuteDragNow = 0;             // 当前伞总减速度（HUD 显示用）
+
+        // ==================== 发动机逐台开关 ====================
+        // rocket.state 是「整船」点火/关机；engineStates 是「这一台」的开关。
+        // 右键点某个发动机 → 只关掉/打开它，其它发动机照常工作。
+        //   { 部件id: false } = 这台被手动关了；没有记录 = 默认开着（跟 rocket.state 走）
+        // thrustAccel() 里按这个过滤 —— 所以关掉一台推力就是真的少了。
+        let engineStates = {};
+        function engineOn(part) {
+            if (!part || part.type !== 'engine') return false;
+            if (engineStates[part.id] === false) return false;
+            return true;
+        }
         function chuteStateOf(id) { return chuteStates[id] || 'packed'; }
         function aliveChutes() {
             return shipDef.parts.filter(p => p.type === 'chute' && !destroyed.has(p.id) && !severed.has(p.id));
@@ -1210,6 +1319,45 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         function hasChute() {
             return shipDef.parts.some(p => p.type === 'chute' && !destroyed.has(p.id));
         }
+        // 【右键单个零件】切换「这一把」降落伞的状态（和 P 键的批量切换分开）。
+        //   右键点中某个 chute 部件 → 只动它自己：
+        //     open   -> cut     （切断这把）
+        //     packed -> open    （展开这把）
+        //     cut    -> packed  （只有落地后能重包）
+        //   返回 true 表示「处理了」，false 表示「这把伞现在不能操作」。
+        function toggleChuteOne(part) {
+            if (!part || part.type !== 'chute') return false;
+            if (destroyed.has(part.id) || severed.has(part.id)) return false;
+            const st = chuteStateOf(part.id);
+            if (st === 'open') {
+                chuteStates[part.id] = 'cut';
+                toastQueue.push({
+                    title: '降 落 伞 切 断',
+                    name: '伞飘走了',
+                    desc: '这块部件上的伞收不回来，落地后自动重包',
+                });
+                return true;
+            }
+            if (st === 'packed') {
+                chuteStates[part.id] = 'open';
+                toastQueue.push({
+                    title: '降 落 伞 展 开',
+                    name: '高度 ' + fmtDistance(surfaceAltitudePx() * M_PER_PX),
+                    desc: '右键再点一次可以切断这一把',
+                });
+                unlock('chute_open');
+                return true;
+            }
+            // cut
+            if (rocket.landed) {
+                chuteStates[part.id] = 'packed';
+                toastQueue.push({ title: '重 新 包 伞', name: '降落伞已折好', desc: '右键可以再次展开' });
+                return true;
+            }
+            toastQueue.push({ title: '伞 已 切 断', name: '在空中没法重新包', desc: '落地后会自动重新包好' });
+            return false;
+        }
+
         // P 键：批量切换——有展开的→全部切断；有包好的→全部展开；全切断→落地重包
         function toggleChute() {
             const chutes = aliveChutes();
@@ -1739,5 +1887,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             chuteStateOf, aliveChutes, totalFuel, totalCap, totalRatio,
             get chuteStates() { return chuteStates; },
             get chuteDragNow() { return chuteDragNow; },
+            // 右键单个零件（只动这一台/这一把）
+            toggleChuteOne, toggleEngineOne, pickPartAt,
+            get engineStates() { return engineStates; },
             resetToasts,   // 测试用：清掉正在显示 + 排队中的全部横幅
         };

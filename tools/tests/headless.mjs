@@ -33,6 +33,9 @@ function makeElement(id) {
         appendChild: noop, focus: noop,
         width: 0, height: 0,
         getContext: () => ctxShared,
+        // 右键拾取零件要用它把 clientX/clientY 换算成画布内坐标。
+        // 测试里当成「画布贴在窗口左上角」即可。
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 800 }),
     };
 }
 

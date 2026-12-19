@@ -1223,6 +1223,101 @@ test('[观察站] 圆顶区域也能挡住飞船（画出来 = 碰得到）', ()
            '圆顶上方 200px 不该命中');
 });
 
+// ============================================================
+// 右键单个零件：只动这一台/这一把
+// ============================================================
+console.log('\n== 右键单个零件 ==');
+const partTypesMod = await import('../../js/ship/partTypes.js');
+
+test('[右键] 降落伞：只切换点中的那一把，不影响其它', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '双伞船', parts: [
+        { id: 'c0', type: 'capsule', x: 0, y: 0 },
+        { id: 'c1', type: 'chute', x: 0, y: 4 },
+        { id: 'c2', type: 'chute', x: 0, y: 8 },
+    ]});
+    env.pumpFrames(2);
+
+    const chutes = t.shipDef.parts.filter(p => p.type === 'chute');
+    assert(chutes.length === 2, '应有 2 把伞');
+
+    // 右键第一把 → 只有它展开
+    t.toggleChuteOne(chutes[0]);
+    assert(t.chuteStateOf(chutes[0].id) === 'open', '点中的伞应展开');
+    assert(t.chuteStateOf(chutes[1].id) === 'packed', '另一把伞应保持包好');
+
+    // 再点一次 → 只有它被切断
+    t.toggleChuteOne(chutes[0]);
+    assert(t.chuteStateOf(chutes[0].id) === 'cut', '再点应切断');
+    assert(t.chuteStateOf(chutes[1].id) === 'packed', '另一把仍不受影响');
+
+    resetToGround();
+});
+
+test('[右键] 发动机：只关一台，推力真的少一半', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '双引擎船', parts: [
+        { id: 'e0', type: 'capsule', x: 0, y: 0 },
+        { id: 'e1', type: 'engine', x: 0, y: 4 },
+        { id: 'e2', type: 'engine', x: 0, y: 8 },
+    ]});
+    env.pumpFrames(2);
+
+    const engines = t.shipDef.parts.filter(p => p.type === 'engine');
+    assert(engines.length === 2, '应有 2 台发动机');
+
+    const full = t.thrustAccel(1);
+    assert(full > 0, '两台都开应有推力');
+
+    t.toggleEngineOne(engines[0]);
+    const half = t.thrustAccel(1);
+    assert(Math.abs(half - full / 2) < 1e-6,
+           '关掉一台后推力应减半：full=' + full + ' half=' + half);
+
+    t.toggleEngineOne(engines[1]);
+    assert(t.thrustAccel(1) === 0, '两台都关推力应为 0');
+
+    t.toggleEngineOne(engines[0]);
+    assert(Math.abs(t.thrustAccel(1) - full / 2) < 1e-6, '开回一台应恢复一半');
+
+    resetToGround();
+});
+
+test('[右键] 坐标拾取：点中部件中心能返回它', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '拾取测试', parts: [
+        { id: 'p0', type: 'capsule', x: 0, y: 0 },
+        { id: 'p1', type: 'chute', x: 0, y: 4 },
+        { id: 'p2', type: 'engine', x: 0, y: 8 },
+    ]});
+    env.pumpFrames(2);
+
+    // 把一把伞的中心换算到屏幕坐标（和 pickPartAt 里的换算互逆）
+    const spec = t.SPEC, cam = t.camera, r = t.rocket;
+    const P = 3.5;
+    const chute = t.shipDef.parts.find(p => p.type === 'chute');
+    const PT = partTypesMod.PART_TYPES;
+    const tt = PT.chute;
+    const px = chute.x * P - spec.centerX * P;
+    const py = spec.box.maxY * P - (chute.y + tt.h) * P;
+    const cx = px + tt.w * P / 2 - spec.com.x;
+    const cy = py + tt.h * P / 2 - spec.com.y;
+    const a = (r.angle - 90) * Math.PI / 180;
+    const wx = r.x + cx * Math.cos(a) - cy * Math.sin(a);
+    const wy = r.y + cx * Math.sin(a) + cy * Math.cos(a);
+    const sx = 1280 / 2 + (wx - cam.x) * cam.zoom;
+    const sy = 800 / 2 + (wy - cam.y) * cam.zoom;
+
+    const hit = t.pickPartAt(sx, sy);
+    assert(hit && hit.id === chute.id,
+           '点在伞中心应命中它，实际: ' + (hit ? hit.id + ':' + hit.type : 'null'));
+
+    // 点在很远处不该命中
+    assert(t.pickPartAt(0, 0) === null, '远处不该命中任何部件');
+
+    resetToGround();
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');
