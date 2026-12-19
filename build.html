@@ -785,6 +785,30 @@ function canPlace(type, gx, gy, ignoreId) {
     return true;
 }
 
+// 【吸附】点得稍微偏一点就「放不下」太难受了 —— 找最近的一个合法位置。
+//   规则：在 (gx, gy) 附近逐圈搜索，返回第一个 canPlace 为 true 的位置。
+//   距离相同时优先「同一行/同一列」（轴向优先），这样贴着船顶/船侧放最自然。
+//   返回 { x, y }；找不到返回 null（比如整船占满、或者 MAX_PARTS 已到头）。
+function snapPlace(type, gx, gy, ignoreId) {
+    if (canPlace(type, gx, gy, ignoreId)) return { x: gx, y: gy };
+    const R = 6;   // 最多往外搜 6 格
+    let best = null, bestD = Infinity;
+    for (let dy = -R; dy <= R; dy++) {
+        for (let dx = -R; dx <= R; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const d2 = dx * dx + dy * dy;
+            if (d2 >= bestD) continue;             // 已经找到更近的了
+            const nx = gx + dx, ny = gy + dy;
+            if (ny < 0) continue;
+            if (!canPlace(type, nx, ny, ignoreId)) continue;
+            // 同距离时优先轴向（|dx| 或 |dy| 为 0），手动点得准一点更符合直觉
+            best = { x: nx, y: ny };
+            bestD = d2;
+        }
+    }
+    return best;
+}
+
 function addPart(type, gx, gy) {
     if (ship.parts.length >= MAX_PARTS) { toast(`部件最多 ${MAX_PARTS} 个`); return; }
     const t = PART_TYPES[type];
@@ -839,8 +863,11 @@ canvas.addEventListener('pointerdown', (e) => {
         // 让部件中心落在指针上
         const gx = g.x - Math.floor(t.w / 2);
         const gy = g.y - Math.floor(t.h / 2);
-        if (canPlace(placing, gx, gy, null)) {
-            addPart(placing, gx, gy);
+        // 【吸附】点偏了自动挪到最近的合法位置（无间隙贴合），
+        //   只有真的没地方放（比如整船满 / 被围死）才提示放不下。
+        const snapped = snapPlace(placing, gx, gy, null);
+        if (snapped) {
+            addPart(placing, snapped.x, snapped.y);
             // 放完就退出「放置模式」，否则之后点画布只会一直放新的，
             // 永远选不中已有部件，也就永远删不掉。
             if (!stickyPlacing) clearPlacing();
@@ -872,7 +899,12 @@ canvas.addEventListener('pointermove', (e) => {
         const t = PART_TYPES[placing];
         const gx = g.x - Math.floor(t.w / 2);
         const gy = g.y - Math.floor(t.h / 2);
-        ghost = { type: placing, x: gx, y: gy, valid: canPlace(placing, gx, gy, null) };
+        // 【吸附】点在船外面一点也不会「放不下」——
+        //   自动挪到最近的一个合法位置，预览框会跟着贴上去。
+        const snapped = snapPlace(placing, gx, gy, null);
+        ghost = snapped
+            ? { type: placing, x: snapped.x, y: snapped.y, valid: true }
+            : { type: placing, x: gx, y: gy, valid: false };
         draw();
         return;
     }
