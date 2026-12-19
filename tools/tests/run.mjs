@@ -1265,19 +1265,60 @@ test('[右键] 发动机：只关一台，推力真的少一半', () => {
     const engines = t.shipDef.parts.filter(p => p.type === 'engine');
     assert(engines.length === 2, '应有 2 台发动机');
 
+    // 先整船点火（等价于点菜单里的「点火」）
+    assert(t.rocket.state === 'idle', '初始应是关机');
+    t.toggleEngine();
+    assert(t.rocket.state === 'firing', '点火后应为 firing');
+
     const full = t.thrustAccel(1);
     assert(full > 0, '两台都开应有推力');
 
+    // 关掉一台 → 推力减半
     t.toggleEngineOne(engines[0]);
     const half = t.thrustAccel(1);
     assert(Math.abs(half - full / 2) < 1e-6,
            '关掉一台后推力应减半：full=' + full + ' half=' + half);
+    assert(t.engineActive(engines[0]) === false, '被关的那台不该在出力');
+    assert(t.engineActive(engines[1]) === true, '另一台应还在出力');
 
+    // 关掉第二台 → 推力为 0，且整船也熄火
     t.toggleEngineOne(engines[1]);
     assert(t.thrustAccel(1) === 0, '两台都关推力应为 0');
+    assert(t.rocket.state === 'idle', '全关后整船应熄火');
 
+    // 再点一台 → 整船重新点火，推力恢复一半
     t.toggleEngineOne(engines[0]);
+    assert(t.rocket.state === 'firing', '点一台应把整船带起来');
     assert(Math.abs(t.thrustAccel(1) - full / 2) < 1e-6, '开回一台应恢复一半');
+    assert(t.engineActive(engines[0]) === true, '点过的那台应在出力');
+
+    resetToGround();
+});
+
+test('[菜单] 点发动机菜单的「点火」能真的起飞（不是只改状态）', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '单引擎', parts: [
+        { id: 'g0', type: 'capsule', x: 0, y: 0 },
+        { id: 'g1', type: 'tank', x: 0, y: 4 },
+        { id: 'g2', type: 'engine', x: 0, y: 8 },
+    ]});
+    env.pumpFrames(2);
+
+    const engine = t.shipDef.parts.find(p => p.type === 'engine');
+
+    // 初始关机 → 菜单应该显示「点火」
+    assert(t.rocket.state === 'idle', '初始应是关机');
+    assert(t.engineActive(engine) === false, '关机时发动机不应在出力');
+
+    // 菜单里点「点火」→ 整船点火 + 起飞
+    t.toggleEngineOne(engine);
+    assert(t.rocket.state === 'firing', '点菜单「点火」应让整船点火');
+    assert(t.engineActive(engine) === true, '点完后这台应在出力');
+    assert(t.thrustAccel(1) > 0, '应有推力');
+
+    env.pumpFrames(60);
+    const alt = t.surfaceAltitudePx();
+    assert(alt > 0.5, '应真的离地了，alt=' + alt.toFixed(2));
 
     resetToGround();
 });

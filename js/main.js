@@ -1068,12 +1068,13 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
 
         // ==================== 触控按键 ====================
         // 屏幕按键“按下” = 按下对应的键，所以键鼠和触控能做到的事完全一样
+        // 【注意】点火/降落伞这俩按钮原来模拟的是 KeyE / KeyP ——
+        //   那两个键已经删掉了（改成零件菜单），所以按钮要直接调函数。
         const touchButtons = [
             ['t-left', 'KeyA'], ['t-right', 'KeyD'],
             ['t-thr-up', 'ArrowUp'], ['t-thr-down', 'ArrowDown'],
-            ['t-ignite', 'KeyE'],
             ['t-zoom-in', 'BracketRight'], ['t-zoom-out', 'BracketLeft'],
-            ['t-fuel', 'Equal'], ['t-dump', 'Minus'], ['t-chute', 'KeyP'], ['t-vessel', 'KeyV'],
+            ['t-fuel', 'Equal'], ['t-dump', 'Minus'], ['t-vessel', 'KeyV'],
             ['t-sep', 'Space'],
         ];
 
@@ -1099,6 +1100,47 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             btn.addEventListener('pointerleave', release);
             btn.addEventListener('contextmenu', (ev) => { if (ev.preventDefault) ev.preventDefault(); });
         });
+
+        // 点火 / 降落伞按钮：直接调函数（不再模拟已删除的 KeyE / KeyP）
+        //   点火 = 整船 mainView 的 toggleEngine（起飞/关机）
+        //   伞   = 批量 toggleChute（和以前的 P 键行为一致）
+        const igniteBtn = document.getElementById('t-ignite');
+        if (igniteBtn && igniteBtn.addEventListener) {
+            igniteBtn.addEventListener('pointerdown', (ev) => {
+                if (ev && ev.preventDefault) ev.preventDefault();
+                if (isSpectator()) return;
+                if (igniteBtn.classList) igniteBtn.classList.add('active');
+                startBgm();
+                toggleEngine();
+            });
+            const rel = (ev) => {
+                if (ev && ev.preventDefault) ev.preventDefault();
+                if (igniteBtn.classList) igniteBtn.classList.remove('active');
+            };
+            igniteBtn.addEventListener('pointerup', rel);
+            igniteBtn.addEventListener('pointercancel', rel);
+            igniteBtn.addEventListener('pointerleave', rel);
+            igniteBtn.addEventListener('contextmenu', (ev) => { if (ev.preventDefault) ev.preventDefault(); });
+        }
+
+        const chuteBtn = document.getElementById('t-chute');
+        if (chuteBtn && chuteBtn.addEventListener) {
+            chuteBtn.addEventListener('pointerdown', (ev) => {
+                if (ev && ev.preventDefault) ev.preventDefault();
+                if (isSpectator()) return;
+                if (chuteBtn.classList) chuteBtn.classList.add('active');
+                startBgm();
+                toggleChute();
+            });
+            const rel = (ev) => {
+                if (ev && ev.preventDefault) ev.preventDefault();
+                if (chuteBtn.classList) chuteBtn.classList.remove('active');
+            };
+            chuteBtn.addEventListener('pointerup', rel);
+            chuteBtn.addEventListener('pointercancel', rel);
+            chuteBtn.addEventListener('pointerleave', rel);
+            chuteBtn.addEventListener('contextmenu', (ev) => { if (ev.preventDefault) ev.preventDefault(); });
+        }
 
         // “微调”是个开关（键盘上是按住 Shift），触控点一下就切换
         const fineBtn = document.getElementById('t-fine');
@@ -1156,31 +1198,45 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             rocket.landed = false;
         }
 
-        // 【右键单个零件】切换「这一台」发动机的开关。
-        //   注意这和「整船点火」是两回事：
-        //     rocket.state  = 'firing' / 'idle'   —— 整船总开关（点火/关机按钮）
-        //     engineStates[partId] = false        —— 这一台被单独关掉
-        //   从零件菜单点一台 → 它开/关；其它发动机不受影响。
-        //   如果整船是 idle，光开一台也不会有推力（总开关关着）。
+        // 【零件菜单】切换「这一台」发动机的开关。
+        //   和以前的 P/E 键不同：这里「点火」就是真的点火（整船起飞），
+        //   「熄火」就是真的关掉这一台 —— 不是只改个状态。
+        //   判断依据：这台发动机「现在是不是在出力」：
+        //     rocket.state === 'firing' 且 engineStates[partId] !== false
+        //   （初始 engineStates 是空的 = 没有单独关过 = 默认开）
         function toggleEngineOne(part) {
             if (!part || part.type !== 'engine') return false;
             if (destroyed.has(part.id) || severed.has(part.id)) return false;
-            const on = engineOn(part);
-            if (on) {
+
+            // 这台现在在出力吗？（整船点火中 + 这台没被单独关）
+            const active = rocket.state === 'firing' && engineStates[part.id] !== false;
+
+            if (active) {
+                // —— 在出力 → 熄火（只关这一台）
                 engineStates[part.id] = false;
                 toastQueue.push({
                     title: '发 动 机 关 闭',
                     name: '这一台已熄火',
                     desc: '其它发动机照常工作；从零件菜单再点一次可以重新点火',
                 });
+                // 所有发动机都关了 → 整船熄火（否则状态栏会显示「点火中」却没推力）
+                const anyOn = shipDef.parts.some(p =>
+                    p.type === 'engine' &&
+                    !destroyed.has(p.id) && !severed.has(p.id) &&
+                    engineStates[p.id] !== false);
+                if (!anyOn) rocket.state = 'idle';
             } else {
+                // —— 没在出力 → 点火（整船也一起点火）
                 engineStates[part.id] = true;
+                if (rocket.state !== 'firing') {
+                    toggleEngine();     // 复用整船点火逻辑（含解锁成就、重置撞击预算）
+                }
                 toastQueue.push({
                     title: '发 动 机 点 火',
                     name: '这一台已启动',
                     desc: rocket.state === 'firing'
                         ? '它会和其它发动机一起出力'
-                        : '整船还是关机状态 —— 在零件菜单里点火才会真正起飞',
+                        : '整船也一起点火了',
                 });
             }
             invalidateShipCache();
@@ -1221,13 +1277,14 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             let html = '<div class="menu-title">' + t.name + (dead ? '（已损毁）' : '') + '</div>';
 
             if (isEngine) {
-                const on = !dead && engineOn(part);
+                // 显示「在不在出力」的状态：整船点火中 + 这台没被关 = 熄火按钮
+                const on = engineActive(part);
                 html += '<div class="menu-item" data-act="engine-toggle">'
                     + '<span class="mi-icon">' + (on ? '🔥' : '⭕') + '</span>'
                     + (on ? '熄火' : '点火')
                     + '</div>';
                 html += '<div class="menu-hint">'
-                    + (on ? '关掉这一台，其它发动机不受影响' : '只开这一台（整船还得在点火状态）')
+                    + (on ? '关掉这一台，其它发动机不受影响' : '点火起飞（整船也会一起点火）')
                     + '</div>';
             } else {
                 const st = dead ? 'cut' : chuteStateOf(part.id);
@@ -1406,10 +1463,17 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         //   { 部件id: false } = 这台被手动关了；没有记录 = 默认开着（跟 rocket.state 走）
         // thrustAccel() 里按这个过滤 —— 所以关掉一台推力就是真的少了。
         let engineStates = {};
+        // 这台发动机「有没有被单独关掉」（纯 per-part，thrustAccel 用这个）
         function engineOn(part) {
             if (!part || part.type !== 'engine') return false;
             if (engineStates[part.id] === false) return false;
             return true;
+        }
+        // 这台发动机「现在在不在出力」= 整船点火中 + 没被单独关
+        // （菜单显示「点火/熄火」用这个，否则整机关机时会显示「熄火」）
+        function engineActive(part) {
+            if (!rocket.state || rocket.state !== 'firing') return false;
+            return engineOn(part) && !destroyed.has(part.id) && !severed.has(part.id);
         }
         function chuteStateOf(id) { return chuteStates[id] || 'packed'; }
         function aliveChutes() {
@@ -1990,6 +2054,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             get chuteDragNow() { return chuteDragNow; },
             // 右键单个零件（只动这一台/这一把）
             toggleChuteOne, toggleEngineOne, pickPartAt,
+            // 发动机逐台状态
+            engineOn, engineActive,
             get engineStates() { return engineStates; },
             // 零件菜单（点零件条里的零件 → 弹出菜单）
             openPartMenu, closePartMenu,
