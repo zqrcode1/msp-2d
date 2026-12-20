@@ -1723,22 +1723,22 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             ctx.fillRect(0, 0, canvasW, canvasH);
 
             // ==================== 视角（星球视角 / 飞船视角）====================
-            // 飞船视角：画面绕屏幕中心旋转，让「指令舱朝向」（rocket.angle）
+            // 飞船视角：整幅画面绕屏幕中心旋转，让「指令舱朝向」（rocket.angle）
             // 永远朝屏幕正上方。angle=90 时本来就朝上 → 旋转 0。
             //   屏幕坐标下 rotate(+θ) 是顺时针；要让朝向 (angle-90) 转回 0，
             //   要旋转 -(angle-90)。
             //
-            // 【为什么只转「世界层 2」+ 轨迹，不转星球】
-            //   星球/大气/星空都是用「屏幕坐标」直接算的（psx = (planet.x-cam.x)*zoom + W/2、
-            //   fillRect(0,0,W,H)、sampleGroundArc 的可见弧判断……）——
-            //   它们假设 ctx 没有旋转。整幅旋转会让这些全部算错：
-            //     · fillRect 变成斜矩形 → 露出黑洞
-            //     · drawImage 视口子矩形变斜 → 星球缺一块
-            //     · 轮廓采样弧算错 → 描边乱飞
-            //   所以这里只把「飞船 / 残骸 / 观察站」这一层旋转，
-            //   星球保持原位（星球视角的观感），飞船视角的快感来自「飞船永远朝上」。
+            // 【整幅旋转】（星球也转）—— planet.js 的 4 个绘制函数加了 viewRot 参数，
+            //   它们内部的屏幕坐标（psx/psy、轮廓采样、视口矩形）都跟着转了。
+            //   背景（天空色/星空）在旋转之前画，不跟着转。
             const _viewRad = (viewMode === 'ship')
                 ? -((rocket.angle - 90) * Math.PI / 180) : 0;
+            if (_viewRad !== 0) {
+                ctx.save();
+                ctx.translate(canvasW / 2, canvasH / 2);
+                ctx.rotate(_viewRad);
+                ctx.translate(-canvasW / 2, -canvasH / 2);
+            }
 
             const starVis = starVisibility(skyAmt);
             // 星空交给 render/starfield.js（离屏预渲染 + 轻视差）
@@ -1752,15 +1752,15 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             // 描边同理走屏幕空间：world 空间「px/zoom」的线宽在缩小视野时
             // 会膨胀成几万 px 宽的路径，渲染成本随 1/zoom 爆炸。
             // 【不自转】rotRad 固定 0（原来是 performance.now()*0.00004 在转）
-            drawPlanetBody(ctx, planet, camera, canvasW, canvasH, 0);
-            drawAtmosphereHalo(ctx, planet, camera, canvasW, canvasH);
+            drawPlanetBody(ctx, planet, camera, canvasW, canvasH, 0, _viewRad);
+            drawAtmosphereHalo(ctx, planet, camera, canvasW, canvasH, _viewRad);
 
             // ---- 屏幕层：描边与预测线（线宽恒定屏幕像素，任意缩放成本恒定）----
             const psx = (planet.x - camera.x) * camera.zoom + canvasW / 2;
             const psy = (planet.y - camera.y) * camera.zoom + canvasH / 2;
             const prs = planet.radius * camera.zoom;
             if (prs > 8 && prs < 40000) {          // 星球边缘太小看不清/大到出屏时都不描
-                tracePlanetGround(ctx, planet, camera, canvasW, canvasH);
+                tracePlanetGround(ctx, planet, camera, canvasW, canvasH, _viewRad);
                 ctx.strokeStyle = '#2a5f9a';
                 ctx.lineWidth = 2;
                 ctx.stroke();
@@ -1800,13 +1800,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             }
 
             // ---- 世界层 2：观察站 / 残骸 / 碎片 / 飞船 ----
+            // （视角旋转已经在最外层做了 —— 这里不再重复旋转）
             ctx.save();
-            // 【飞船视角】把这一层（飞船/残骸/站）绕屏幕中心旋转
-            if (_viewRad !== 0) {
-                ctx.translate(canvasW / 2, canvasH / 2);
-                ctx.rotate(_viewRad);
-                ctx.translate(-canvasW / 2, -canvasH / 2);
-            }
             ctx.translate(canvasW / 2, canvasH / 2);
             ctx.scale(camera.zoom, camera.zoom);
             ctx.translate(-camera.x, -camera.y);
@@ -1833,8 +1828,10 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 );
             }
 
-            // 【收尾】世界层 2 的 save（1803）要 restore —— 否则变换会叠加到下一帧
+            // 【收尾】世界层 2 的 save 要 restore —— 否则变换会叠加到下一帧
             ctx.restore();
+            // 整幅视角旋转的 save 也要 restore
+            if (_viewRad !== 0) ctx.restore();
 
         }
 

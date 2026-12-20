@@ -34,6 +34,23 @@ import { ATMO_SCALE_HEIGHT } from '../core/constants.js';
 // 【卡通贴图】不是真实星球的样子 —— 扁平色块大陆 + 极地冰盖
 const MIAOXING_TEX_URL = 'assets/textures/miaoxing_albedo_cartoon.png';
 
+// ==================== 视角旋转：屏幕坐标变换 ====================
+// 飞船视角下整幅画面绕屏幕中心旋转 viewRot（弧度，屏幕空间 +顺时针）。
+// 下面的星球绘制全用「屏幕坐标」直算（psx/psy + 视口矩形），
+// 旋转后必须把这套屏幕坐标也转过来，否则星球会位置错 / 被斜切。
+//
+// 约定：viewRot=0 时是恒等变换（星球视角，行为完全不变）。
+// 星球在屏幕上的位置。返回 [psx, psy, prs]
+// 【注意】ctx 已经被旋转了（main.js 里整幅旋转）——
+//   这里用「未旋转」的屏幕坐标是对的：在旋转的 ctx 里画这个点，
+//   它正好落在旋转后的正确位置。所以这里**不能再旋转**（会转两次）。
+function _planetScreen(planet, cam, viewW, viewH, viewRot) {
+    const zoom = cam.zoom;
+    const sx = (planet.x - cam.x) * zoom + viewW / 2;
+    const sy = (planet.y - cam.y) * zoom + viewH / 2;
+    return [sx, sy, planet.radius * zoom];
+}
+
 const _miaoxingTex = {
     img: null,
     ready: false,
@@ -194,20 +211,24 @@ const SILHOUETTE_MAX_POINTS = 6000;   // 安全阀：极端参数下采样点数
 
 // 采样可见弧段。返回 null 表示起伏在屏幕上不足半像素（圆快路径）；
 // 否则 [{ax, ay, ux, uy, rs}]：屏幕坐标 + 从星球屏幕中心出发的单位径向 + 屏幕地表半径。
-function sampleGroundArc(planet, cam, viewW, viewH) {
+function sampleGroundArc(planet, cam, viewW, viewH, viewRot) {
     const zoom = cam.zoom;
     const screenAmp = (MACRO_AMPLITUDE_PX + MESO_AMPLITUDE_PX) * zoom;
     if (screenAmp < 0.5) return null;
 
-    const psx = (planet.x - cam.x) * zoom + viewW / 2;
-    const psy = (planet.y - cam.y) * zoom + viewH / 2;
-    const prs = planet.radius * zoom;
+    const [psx, psy, prs] = _planetScreen(planet, cam, viewW, viewH, viewRot);
+    const rot = viewRot || 0;
+    const cs = Math.cos(rot), sn = Math.sin(rot);
 
     // 星球整体（含余量）都在视口内 → 画整圈；否则只画朝向屏幕中心的那段弧
     const slack = Math.max(viewW, viewH) * 0.15 + prs * 0.1 + 64;
     let fromDeg, spanDeg;
-    if (psx - prs >= -slack && psx + prs <= viewW + slack &&
+    if (!rot && psx - prs >= -slack && psx + prs <= viewW + slack &&
         psy - prs >= -slack && psy + prs <= viewH + slack) {
+        fromDeg = -180;
+        spanDeg = 360;
+    } else if (rot) {
+        // 旋转后坐标系不是轴对齐矩形，可见弧的判定会算错 → 直接画整圈（保底）
         fromDeg = -180;
         spanDeg = 360;
     } else {
@@ -237,6 +258,8 @@ function sampleGroundArc(planet, cam, viewW, viewH) {
                                        planet.y + sa * planet.radius);
         const ax = (planet.x + ca * gr - cam.x) * zoom + viewW / 2;
         const ay = (planet.y + sa * gr - cam.y) * zoom + viewH / 2;
+        // 【视角】不再旋转采样点 —— ctx 已经被整幅旋转了，
+        //   在这里再转会「转两次」。画出来的点跟着 ctx 一起转，位置就对。
         const dxs = ax - psx, dys = ay - psy;
         const len = Math.sqrt(dxs * dxs + dys * dys) || 1;
         samples.push({ ax: ax, ay: ay, ux: dxs / len, uy: dys / len, rs: gr * zoom });
@@ -246,8 +269,8 @@ function sampleGroundArc(planet, cam, viewW, viewH) {
 
 // 地形轮廓采样点（屏幕坐标数组）。返回 null 表示起伏在屏幕上不足半像素
 // —— 完美圆就是碰撞真值，走圆快路径。导出供测试。
-export function groundOutlinePoints(planet, cam, viewW, viewH) {
-    const samples = sampleGroundArc(planet, cam, viewW, viewH);
+export function groundOutlinePoints(planet, cam, viewW, viewH, viewRot) {
+    const samples = sampleGroundArc(planet, cam, viewW, viewH, viewRot);
     if (!samples) return null;
     return samples.map(s => ({ x: s.ax, y: s.ay }));
 }
@@ -287,11 +310,10 @@ function traceGroundRegion(c, psx, psy, prs, samples, depth) {
 }
 
 // 星球本体。屏幕空间调用 —— ctx 上不应带世界变换。
-export function drawPlanetBody(c, planet, cam, viewW, viewH, rotRad) {
+// viewRot = 视角旋转（弧度，飞船视角）。0 = 星球视角（行为不变）。
+export function drawPlanetBody(c, planet, cam, viewW, viewH, rotRad, viewRot) {
     const zoom = cam.zoom;
-    const psx = (planet.x - cam.x) * zoom + viewW / 2;
-    const psy = (planet.y - cam.y) * zoom + viewH / 2;
-    const prs = planet.radius * zoom;
+    const [psx, psy, prs] = _planetScreen(planet, cam, viewW, viewH, viewRot);
     if (prs < 0.5) return;   // 太小看不清 —— 屏幕层有箭头指路
 
     // 贴图放大 1%：山峰最高长到 1.01R，贴图必须延伸到山体下面
@@ -303,7 +325,7 @@ export function drawPlanetBody(c, planet, cam, viewW, viewH, rotRad) {
     const dxC = psx - cx0, dyC = psy - cy0;
     if (dxC * dxC + dyC * dyC > maxR * maxR) return;
 
-    const samples = sampleGroundArc(planet, cam, viewW, viewH);
+    const samples = sampleGroundArc(planet, cam, viewW, viewH, viewRot);
     const screenAmp = (MACRO_AMPLITUDE_PX + MESO_AMPLITUDE_PX) * zoom;
     const viewDiag = Math.sqrt(viewW * viewW + viewH * viewH);
     // 条带厚度：整圈入画（星球全部可见）要盖到圆心；局部弧只要盖过视口对角线
@@ -316,10 +338,16 @@ export function drawPlanetBody(c, planet, cam, viewW, viewH, rotRad) {
     traceGroundRegion(c, psx, psy, prs, samples, depth);
     c.clip();
 
+    // 【视角】旋转后「视口矩形」也跟着转 —— 用大矩形（3× 视口，以屏幕中心为中心）
+    //   才能盖满旋转后的画面（否则露出斜的缺口）
+    const VR = viewRot || 0;
+    const bigX = VR ? -viewW : 0, bigY = VR ? -viewH : 0;
+    const bigW = VR ? viewW * 3 : viewW, bigH = VR ? viewH * 3 : viewH;
+
     if (!_miaoxingTex.ready) {
         // 贴图没到（node 无头 / 加载失败）：实色球 + 地形轮廓，避免纯黑
         c.fillStyle = '#1e3448';
-        c.fillRect(0, 0, viewW, viewH);
+        c.fillRect(bigX, bigY, bigW, bigH);
         c.restore();
         return;
     }
@@ -342,10 +370,11 @@ export function drawPlanetBody(c, planet, cam, viewW, viewH, rotRad) {
     if (disc) {
         // 只画视口内的子矩形：贴图圆盘目标矩形有五百万 px 见方，
         // 全量画 + 路径裁剪会逼光栅化器生成巨型蒙版（浏览器假死的元凶）。
-        const x0 = Math.max(0, Math.floor(psx - maxR));
-        const y0 = Math.max(0, Math.floor(psy - maxR));
-        const x1 = Math.min(viewW, Math.ceil(psx + maxR));
-        const y1 = Math.min(viewH, Math.ceil(psy + maxR));
+        // 【视角】旋转时用大矩形（旋转后的视口包围盒）
+        const x0 = Math.max(bigX, Math.floor(psx - maxR));
+        const y0 = Math.max(bigY, Math.floor(psy - maxR));
+        const x1 = Math.min(bigX + bigW, Math.ceil(psx + maxR));
+        const y1 = Math.min(bigY + bigH, Math.ceil(psy + maxR));
         if (x1 > x0 && y1 > y0) {
             const scale = size / (maxR * 2);
             c.imageSmoothingEnabled = true;
@@ -356,7 +385,7 @@ export function drawPlanetBody(c, planet, cam, viewW, viewH, rotRad) {
         }
     } else {
         c.fillStyle = '#1e3448';
-        c.fillRect(0, 0, viewW, viewH);   // 烘焙失败兜底（裁剪已是轮廓区域）
+        c.fillRect(bigX, bigY, bigW, bigH);   // 烘焙失败兜底（裁剪已是轮廓区域）
     }
 
     // 边缘暗角：球体体积感（固定左上受光方向）。裁剪已把范围限制在
@@ -369,29 +398,25 @@ export function drawPlanetBody(c, planet, cam, viewW, viewH, rotRad) {
     shade.addColorStop(0.66, 'rgba(0, 0, 0, 0)');
     shade.addColorStop(1, 'rgba(0, 0, 0, 0.46)');
     c.fillStyle = shade;
-    c.fillRect(0, 0, viewW, viewH);
+    c.fillRect(bigX, bigY, bigW, bigH);
 
     c.restore();
 }
 
 // 地表轮廓路径（屏幕空间，只建路径不描边 —— 线宽/颜色由调用方定）。
 // main.js 屏幕层用它替代旧的正圆描边。
-export function tracePlanetGround(c, planet, cam, viewW, viewH) {
+export function tracePlanetGround(c, planet, cam, viewW, viewH, viewRot) {
     const zoom = cam.zoom;
-    const psx = (planet.x - cam.x) * zoom + viewW / 2;
-    const psy = (planet.y - cam.y) * zoom + viewH / 2;
-    const prs = planet.radius * zoom;
-    traceGroundLine(c, psx, psy, prs, sampleGroundArc(planet, cam, viewW, viewH));
+    const [psx, psy, prs] = _planetScreen(planet, cam, viewW, viewH, viewRot);
+    traceGroundLine(c, psx, psy, prs, sampleGroundArc(planet, cam, viewW, viewH, viewRot));
 }
 
 // 大气光晕：不再画一大圈蓝雾 —— 只在星球边缘留一层很窄的冷光，
 // 像真空中看到的地球边缘那样。浓度可以看出来，但不成蓝色调。
 // 原实现画在世界坐标；这里平移到屏幕坐标（长度全部乘 zoom），视觉一致。
-export function drawAtmosphereHalo(c, planet, cam, viewW, viewH) {
+export function drawAtmosphereHalo(c, planet, cam, viewW, viewH, viewRot) {
     const zoom = cam.zoom;
-    const psx = (planet.x - cam.x) * zoom + viewW / 2;
-    const psy = (planet.y - cam.y) * zoom + viewH / 2;
-    const prs = planet.radius * zoom;
+    const [psx, psy, prs] = _planetScreen(planet, cam, viewW, viewH, viewRot);
     if (prs < 1) return;
 
     const outer = Math.min(atmoThickness() * 0.5, ATMO_SCALE_HEIGHT * 2.2) * zoom;
