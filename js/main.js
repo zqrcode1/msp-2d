@@ -1723,20 +1723,22 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             ctx.fillRect(0, 0, canvasW, canvasH);
 
             // ==================== 视角（星球视角 / 飞船视角）====================
-            // 飞船视角：整幅画面绕屏幕中心旋转，让「指令舱朝向」（rocket.angle）
+            // 飞船视角：画面绕屏幕中心旋转，让「指令舱朝向」（rocket.angle）
             // 永远朝屏幕正上方。angle=90 时本来就朝上 → 旋转 0。
             //   屏幕坐标下 rotate(+θ) 是顺时针；要让朝向 (angle-90) 转回 0，
             //   要旋转 -(angle-90)。
-            // 所有渲染（星球 / 轨迹 / 飞船）都在这层旋转里做，
-            // 最后统一 restore。星球视角时 rotation=0，不 save（省得栈增减）。
+            //
+            // 【为什么只转「世界层 2」+ 轨迹，不转星球】
+            //   星球/大气/星空都是用「屏幕坐标」直接算的（psx = (planet.x-cam.x)*zoom + W/2、
+            //   fillRect(0,0,W,H)、sampleGroundArc 的可见弧判断……）——
+            //   它们假设 ctx 没有旋转。整幅旋转会让这些全部算错：
+            //     · fillRect 变成斜矩形 → 露出黑洞
+            //     · drawImage 视口子矩形变斜 → 星球缺一块
+            //     · 轮廓采样弧算错 → 描边乱飞
+            //   所以这里只把「飞船 / 残骸 / 观察站」这一层旋转，
+            //   星球保持原位（星球视角的观感），飞船视角的快感来自「飞船永远朝上」。
             const _viewRad = (viewMode === 'ship')
                 ? -((rocket.angle - 90) * Math.PI / 180) : 0;
-            if (_viewRad !== 0) {
-                ctx.save();
-                ctx.translate(canvasW / 2, canvasH / 2);
-                ctx.rotate(_viewRad);
-                ctx.translate(-canvasW / 2, -canvasH / 2);
-            }
 
             const starVis = starVisibility(skyAmt);
             // 星空交给 render/starfield.js（离屏预渲染 + 轻视差）
@@ -1799,6 +1801,12 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
 
             // ---- 世界层 2：观察站 / 残骸 / 碎片 / 飞船 ----
             ctx.save();
+            // 【飞船视角】把这一层（飞船/残骸/站）绕屏幕中心旋转
+            if (_viewRad !== 0) {
+                ctx.translate(canvasW / 2, canvasH / 2);
+                ctx.rotate(_viewRad);
+                ctx.translate(-canvasW / 2, -canvasH / 2);
+            }
             ctx.translate(canvasW / 2, canvasH / 2);
             ctx.scale(camera.zoom, camera.zoom);
             ctx.translate(-camera.x, -camera.y);
@@ -1825,8 +1833,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 );
             }
 
-            // 视角旋转的 restore（和上面的 save 成对）
-            if (_viewRad !== 0) ctx.restore();
+            // 【收尾】世界层 2 的 save（1803）要 restore —— 否则变换会叠加到下一帧
+            ctx.restore();
 
         }
 
