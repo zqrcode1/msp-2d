@@ -83,7 +83,11 @@ export function makeLaunch(deps) {
             const score = -Math.abs(h - 0.06);
             if (score > bestScore) { bestScore = score; best = deg; }
         }
-        _launchAngleCache = best;
+        // 【修】_launchAngleCache 是 main.js 的变量（通过 setter 注入），
+        //   这里直接赋值会抛 ReferenceError（strict 模式下）——
+        //   findLaunchAngle 一抛，placeOnSurface 后面的 placeStationNear 就执行不到，
+        //   观察站坐标停在旧值 → 屏幕上看不到站。
+        setLaunchAngleCache(best);
         return best;
     }
     function snapInterp() {
