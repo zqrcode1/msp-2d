@@ -1712,12 +1712,22 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             camera.x = rr.x;
             camera.y = rr.y;
 
+            // ---- 天空色 + 星空（背景层，画在世界之前）----
+            // 【注意】背景要在旋转之前画 —— 旋转之后坐标系是斜的，
+            //   fillRect(0,0,W,H) 盖不满屏幕，会露黑色三角形。
+            const shipDens = atmosphereDensity(rocket.x, rocket.y);
+            const skyAmt = skyAmount(shipDens,
+                atmoView(planet.radius * camera.zoom, Math.min(canvasW, canvasH)));
+            const tint = skyTint(skyAmt);
+            ctx.fillStyle = 'rgb(' + tint.r + ',' + tint.g + ',' + tint.b + ')';
+            ctx.fillRect(0, 0, canvasW, canvasH);
+
             // ==================== 视角（星球视角 / 飞船视角）====================
             // 飞船视角：整幅画面绕屏幕中心旋转，让「指令舱朝向」（rocket.angle）
             // 永远朝屏幕正上方。angle=90 时本来就朝上 → 旋转 0。
             //   屏幕坐标下 rotate(+θ) 是顺时针；要让朝向 (angle-90) 转回 0，
             //   要旋转 -(angle-90)。
-            // 所有渲染（背景 / 星球 / 轨迹 / 飞船）都在这层旋转里做，
+            // 所有渲染（星球 / 轨迹 / 飞船）都在这层旋转里做，
             // 最后统一 restore。星球视角时 rotation=0，不 save（省得栈增减）。
             const _viewRad = (viewMode === 'ship')
                 ? -((rocket.angle - 90) * Math.PI / 180) : 0;
@@ -1727,16 +1737,6 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 ctx.rotate(_viewRad);
                 ctx.translate(-canvasW / 2, -canvasH / 2);
             }
-
-            // ---- 天空色 + 星空（背景层，画在世界之前）----
-            // 背景默认是太空（黑 + 星）。天空色只在「船在大气里」且「放大到
-            // 视野被大气填满」时才接管——远景看星球永远是太空 + 大气光晕。
-            const shipDens = atmosphereDensity(rocket.x, rocket.y);
-            const skyAmt = skyAmount(shipDens,
-                atmoView(planet.radius * camera.zoom, Math.min(canvasW, canvasH)));
-            const tint = skyTint(skyAmt);
-            ctx.fillStyle = 'rgb(' + tint.r + ',' + tint.g + ',' + tint.b + ')';
-            ctx.fillRect(0, 0, canvasW, canvasH);
 
             const starVis = starVisibility(skyAmt);
             // 星空交给 render/starfield.js（离屏预渲染 + 轻视差）
