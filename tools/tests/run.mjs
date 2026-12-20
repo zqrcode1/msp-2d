@@ -1473,6 +1473,47 @@ test('[菜单] 鼠标悬停菜单项时，船体对应零件高亮', () => {
     resetToGround();
 });
 
+test('[菜单] 分离器菜单：点「分离」能触发这一级分离', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '分离器菜单测试', parts: [
+        { id: 'm0', type: 'capsule', x: 0, y: 0 },
+        { id: 'm1', type: 'decoupler', x: 0, y: 4 },
+        { id: 'm2', type: 'tank', x: 0, y: 8 },
+        { id: 'm3', type: 'engine', x: 0, y: 14 },
+    ]});
+    env.pumpFrames(3);
+
+    const dec = t.shipDef.parts.find(p => p.type === 'decoupler');
+    const before = t.vessels.length;
+
+    // 菜单里点「分离」→ 这一级分离（船分成两级）
+    const ok = t.severDecouplerOne(dec);
+    assert(ok === true, '分离器应该触发成功');
+    assert(t.vessels.length > before, '船应分成两级（vessels 数应增加）');
+
+    resetToGround();
+});
+
+test('[菜单] 分离器也能弹菜单（和降落伞一样）', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '分离器菜单', parts: [
+        { id: 'n0', type: 'capsule', x: 0, y: 0 },
+        { id: 'n1', type: 'decoupler', x: 0, y: 4 },
+    ]});
+    env.pumpFrames(2);
+
+    const dec = t.shipDef.parts.find(p => p.type === 'decoupler');
+    const menu = env.elements.get('part-menu');
+    t.openPartMenu(dec, { getBoundingClientRect: () => ({ left: 100, bottom: 200 }) });
+
+    assert(menu.classList.contains('open'), '分离器菜单应该打开');
+    assert((menu.innerHTML || '').includes('decoupler-sep'), '菜单里应有分离操作');
+    assert(t.currentMenuPartId === dec.id, 'currentMenuPartId 应是这个分离器');
+
+    t.closePartMenu();
+    resetToGround();
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');

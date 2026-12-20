@@ -1281,10 +1281,11 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             const t = PART_TYPES[part.type];
             if (!t) return;
 
-            // 只给「能操作」的零件弹菜单（发动机 / 降落伞）
+            // 只给「能操作」的零件弹菜单（发动机 / 降落伞 / 分离器）
             const isEngine = part.type === 'engine';
             const isChute = part.type === 'chute';
-            if (!isEngine && !isChute) return;
+            const isDecoupler = part.type === 'decoupler';
+            if (!isEngine && !isChute && !isDecoupler) return;
 
             const dead = destroyed.has(part.id) || severed.has(part.id);
             let html = '<div class="menu-title">' + t.name + (dead ? '（已损毁）' : '') + '</div>';
@@ -1298,6 +1299,18 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                     + '</div>';
                 html += '<div class="menu-hint">'
                     + (on ? '关掉这一台，其它发动机不受影响' : '点火起飞（整船也会一起点火）')
+                    + '</div>';
+            } else if (isDecoupler) {
+                // 【分离器】和降落伞一样：菜单里点一下就能触发
+                const used = dead;
+                html += '<div class="menu-item" data-act="decoupler-sep"'
+                    + (used ? ' style="opacity:.45;pointer-events:none"' : '')
+                    + '>'
+                    + '<span class="mi-icon">' + (used ? '✅' : '✂️') + '</span>'
+                    + (used ? '已分离' : '分离')
+                    + '</div>';
+                html += '<div class="menu-hint">'
+                    + (used ? '这一级已经分离过了' : '切断这一级，上面级继续飞')
                     + '</div>';
             } else {
                 const st = dead ? 'cut' : chuteStateOf(part.id);
@@ -1339,6 +1352,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 const act = item.getAttribute('data-act');
                 if (act === 'engine-toggle') toggleEngineOne(part);
                 else if (act === 'chute-toggle') toggleChuteOne(part);
+                else if (act === 'decoupler-sep') severDecouplerOne(part);
                 closePartMenu();
             };
         }
@@ -1546,6 +1560,25 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             }
             toastQueue.push({ title: '伞 已 切 断', name: '在空中没法重新包', desc: '落地后会自动重新包好' });
             return false;
+        }
+
+        // 【分离器】菜单里点「分离」—— 只触发这一级（等同原来的空格，但只动这一级）
+        function severDecouplerOne(part) {
+            if (!part || part.type !== 'decoupler') return false;
+            if (destroyed.has(part.id) || severed.has(part.id)) return false;
+            const before = vessels.length;
+            severed.add(part.id);
+            checkSeparation(true);                 // 轴向分离（若有截断）
+            if (vessels.length === before) {
+                detachSeveredParts();              // 没切断任何东西 → 侧挂/末端分离器整根脱离
+            }
+            unlock('first_staging');
+            toastQueue.push({
+                title: '分 离 器 触 发',
+                name: '这一级已分离',
+                desc: '分离器已断开，上面级继续飞行',
+            });
+            return true;
         }
 
         // P 键：批量切换——有展开的→全部切断；有包好的→全部展开；全切断→落地重包
@@ -2078,7 +2111,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             get chuteStates() { return chuteStates; },
             get chuteDragNow() { return chuteDragNow; },
             // 右键单个零件（只动这一台/这一把）
-            toggleChuteOne, toggleEngineOne, pickPartAt,
+            toggleChuteOne, toggleEngineOne, severDecouplerOne, pickPartAt,
             // 发动机逐台状态
             engineOn, engineActive,
             get engineStates() { return engineStates; },
