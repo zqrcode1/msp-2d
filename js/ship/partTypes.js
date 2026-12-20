@@ -16,7 +16,8 @@ export const PART_TYPES = {
     // 注意：推力必须和 build.html / station.html / index.html 保持一致。
     // 降落伞：只在大气层里有减速作用。游戏中按 P 展开，再按 P 切断。
     // 切断的伞不能再展开，必须降落到地面才能重新包好。
-    chute:   { name: '降落伞', w: 4, h: 4, mass: 8, fuel: 0, thrust: 0,
+    // 【2x2】贴图和碰撞都是 2x2 格（以前是 4x4，贴图只画了 43% 看着像 2x2）
+    chute:   { name: '降落伞', w: 2, h: 2, mass: 8, fuel: 0, thrust: 0,
                body: '#ff9a3c', edge: '#c46a1a', accent: '#ffe0a0' },
     // 分离器：夹在两级之间的扁环。游戏中按空格切断——下级沿船轴抛离，
     // 上面级继续飞（分级火箭）。切断 ≠ 炸毁：本体还活着，跟着被抛的那级走。

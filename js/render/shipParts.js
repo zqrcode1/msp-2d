@@ -250,10 +250,9 @@ export function drawShipPart(c, type, t, x, y, w, h, anchor) {
         c.lineTo(inBotX + inBotW - 1, y + h - 1.5);
         c.stroke();
     } else if (type === 'chute') {
-        // 包好的降落伞：格内 55% 的暗橙伞包 + 捆扎带
-        // （自动吸附：贴向相邻结构那一侧/那个角，不悬空）
-        // 宽度对齐控制舱顶部（0.58 w），高度保持 0.55
-        const pw = w * 0.58, ph = h * 0.55;
+        // 【2x2 伞包】降落伞现在是 2x2 格 —— 伞包占满格子（0.94）
+        // （贴向相邻结构那一侧/那个角，不悬空）
+        const pw = w * 0.94, ph = h * 0.94;
         const sx = (w - pw) / 2, sy = (h - ph) / 2;
         const anc = anchor || {};
         const px = x + sx + (anc.right ? sx : 0) - (anc.left ? sx : 0);

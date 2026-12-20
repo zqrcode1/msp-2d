@@ -216,7 +216,8 @@ const PART_TYPES = {
     },
     chute: {
         // 降落伞：减速发生在游戏内（按大气密度实时算），这里只负责放置。
-        name: '降落伞', w: 4, h: 4, mass: 8, fuel: 0, thrust: 0,
+        // 【2x2】贴图和碰撞都是 2x2 格（以前是 4x4，贴图只画了 43% 看着像 2x2）
+        name: '降落伞', w: 2, h: 2, mass: 8, fuel: 0, thrust: 0,
         body: '#ff9a3c', edge: '#c46a1a', accent: '#ffe0a0',
         info: '减速伞：游戏中按 P 展开 / 切断',
     },
@@ -577,11 +578,9 @@ function drawPart(p, isSelected) {
         ctx.fillRect(r.x + 2, r.y + r.h * 0.60, r.w - 4, bandH);
 
     } else if (p.type === 'chute') {
-        // 包好的降落伞：格内 55% 的暗橙伞包（自动吸附：贴向相邻结构）
-        // 包好的降落伞：小的方形伞包，水平居中、垂直贴住格子底边。
-        // 贴底是故意的 —— 伞总是装在顶段，下面是指令舱/燃料箱，
-        // 居中会两边各空出一截，看起来和下面的积木「连不上」。
-        const pw = r.w * 0.58, ph = r.h * 0.43;
+        // 【2x2 伞包】现在降落伞就是 2x2 格 —— 伞包占满整个格子，
+        //   不再是 4x4 格子里只画 43% 的小方块。
+        const pw = r.w * 0.94, ph = r.h * 0.94;
         const px = r.x + (r.w - pw) / 2;
         const py = r.y + r.h - ph;   // 贴住格子底边
         const grad = ctx.createLinearGradient(px, 0, px + pw, 0);
@@ -691,10 +690,9 @@ function drawPart(p, isSelected) {
         }
 
     // 选中高亮：框要贴合「实际画出来的贴图」，不是贴合格子。
-    // 降落伞只画了格子的 43%，所以它的框也要缩到 43%，
-    // 不然会出现「框很大、贴图很小」的错位感。
+    // 降落伞现在 2x2 且伞包占满格子（0.94），框也跟着 0.94。
     if (isSelected) {
-        const VIS = { chute: 0.43, capsule: 0.98, tank: 0.98, engine: 0.98, decoupler: 0.98 };
+        const VIS = { chute: 0.94, capsule: 0.98, tank: 0.98, engine: 0.98, decoupler: 0.98 };
         const k = VIS[p.type] !== undefined ? VIS[p.type] : 0.98;
         const bw = r.w * k, bh = r.h * k;
         const bx = r.x + (r.w - bw) / 2;
