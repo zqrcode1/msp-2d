@@ -1514,6 +1514,36 @@ test('[菜单] 分离器也能弹菜单（和降落伞一样）', () => {
     resetToGround();
 });
 
+test('[碰撞] 两艘都停在地上的飞船也会互相碰撞（不再跳过 landed）', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: '对撞测试', parts: [
+        { id: 'z0', type: 'capsule', x: 0, y: 0 },
+        { id: 'z1', type: 'decoupler', x: 0, y: 4 },
+        { id: 'z2', type: 'tank', x: 0, y: 8 },
+        { id: 'z3', type: 'engine', x: 0, y: 14 },
+    ]});
+    env.pumpFrames(2);
+
+    // 用分离器造出第二个 vessel
+    const dec = t.shipDef.parts.find(p => p.type === 'decoupler');
+    t.severDecouplerOne(dec);
+    env.pumpFrames(2);
+    assert(t.vessels.length === 2, '应有 2 个 vessel');
+
+    const a = t.vessels[0], b = t.vessels[1];
+    // 让两艘都 landed 且重叠
+    a.landed = true; b.landed = true;
+    b.x = a.x + 5; b.y = a.y;
+    a.vx = 0; a.vy = 0; b.vx = 0; b.vy = 0;
+    const d0 = Math.hypot(b.x - a.x, b.y - a.y);
+
+    env.pumpFrames(3);
+    const d1 = Math.hypot(b.x - a.x, b.y - a.y);
+    assert(d1 > d0, '重叠的两艘 landed 船应被推开（' + d0.toFixed(1) + ' → ' + d1.toFixed(1) + '）');
+
+    resetToGround();
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');

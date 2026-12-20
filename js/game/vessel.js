@@ -794,7 +794,9 @@ function collideVessels() {
     for (let i = 0; i < getVessels().length; i++) {
         for (let j = i + 1; j < getVessels().length; j++) {
             const va = getVessels()[i], vb = getVessels()[j];
-            if (va.landed && vb.landed) continue;   // 两个都停着不动就不管
+            // 【不跳过 landed】两艘都停在地上时也要判定碰撞 ——
+            //   否则飞船 1 和 2 都在地面上，靠在一起/对撞都毫无反应
+            //   （玩家把两艘船停一起会直接穿模）。
             const ra = Math.max(va.spec.width, va.spec.height) * 0.55;
             const rb = Math.max(vb.spec.width, vb.spec.height) * 0.55;
             const dx = vb.x - va.x, dy = vb.y - va.y;
