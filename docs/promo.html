@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSP-2D 宣传片 · Meows Space Project 2D</title>
+<style>
+    :root {
+        --bg: #05070d;
+        --surf-1: rgba(10, 14, 22, .92);
+        --surf-2: #0c1119;
+        --line: #2a3f5f;
+        --line-strong: #3b5573;
+        --blue: #4a90d9;
+        --amber: #ffc35c;
+        --green: #45c46e;
+        --red: #ff6a6a;
+        --text: #dce8f7;
+        --dim: #6b86a6;
+        --mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+        --sans: 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        --scan: repeating-linear-gradient(0deg, rgba(255,255,255,.02) 0 1px, transparent 1px 3px);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+    }
+
+    /* 星空背景（CSS 点阵） */
+    body::before {
+        content: '';
+        position: fixed; inset: 0;
+        background-image:
+            radial-gradient(1px 1px at 10% 20%, #fff 50%, transparent 51%),
+            radial-gradient(1px 1px at 80% 15%, #9fd8ff 50%, transparent 51%),
+            radial-gradient(1px 1px at 45% 70%, #fff 50%, transparent 51%),
+            radial-gradient(1px 1px at 92% 55%, #ffd9a0 50%, transparent 51%),
+            radial-gradient(1px 1px at 25% 85%, #fff 50%, transparent 51%),
+            radial-gradient(1px 1px at 60% 40%, #cfe6ff 50%, transparent 51%);
+        background-size: 100% 100%;
+        opacity: .55;
+        animation: twinkle 6s ease-in-out infinite alternate;
+        z-index: 0;
+    }
+    @keyframes twinkle { from { opacity: .35; } to { opacity: .7; } }
+
+    #stage-wrap {
+        position: fixed; inset: 0;
+        display: flex; align-items: center; justify-content: center;
+        z-index: 1;
+    }
+    #stage {
+        position: relative;
+        width: min(100vw, 177.78vh);
+        height: min(100vh, 56.25vw);
+        background: #070b12;
+        overflow: hidden;
+        box-shadow: 0 0 80px rgba(74, 144, 217, .15);
+    }
+
+    /* 每一幕 */
+    .scene {
+        position: absolute; inset: 0;
+        display: flex; flex-direction: column;
+        align-items: center; justify-content: center;
+        opacity: 0;
+        transform: scale(1.06);
+        transition: opacity .8s ease, transform 1.2s ease;
+        pointer-events: none;
+    }
+    .scene.active {
+        opacity: 1;
+        transform: scale(1);
+        pointer-events: auto;
+    }
+
+    /* ---- 开场 ---- */
+    #s0 .title {
+        font-size: clamp(48px, 9vw, 130px);
+        font-weight: 800;
+        letter-spacing: .12em;
+        color: #fff;
+        text-shadow: 0 0 40px rgba(74, 144, 217, .55);
+        font-family: var(--mono);
+    }
+    #s0 .kicker {
+        font-family: var(--mono);
+        font-size: clamp(12px, 1.6vw, 20px);
+        letter-spacing: .5em;
+        color: var(--amber);
+        margin-bottom: 10px;
+        text-transform: uppercase;
+    }
+    #s0 .rule {
+        width: min(60%, 700px);
+        height: 2px;
+        margin: 26px 0;
+        background: linear-gradient(90deg, transparent, var(--blue), transparent);
+    }
+    #s0 .sub {
+        font-size: clamp(14px, 2vw, 26px);
+        color: var(--dim);
+        letter-spacing: .08em;
+    }
+
+    /* ---- 截图幕 ---- */
+    .shot-frame {
+        position: relative;
+        width: 76%;
+        max-width: 1100px;
+        border: 1px solid var(--line-strong);
+        border-radius: 6px;
+        overflow: hidden;
+        box-shadow: 0 12px 60px rgba(0, 0, 0, .55), 0 0 0 1px rgba(74, 144, 217, .12);
+    }
+    .shot-frame img {
+        display: block;
+        width: 100%;
+        height: auto;
+    }
+    .shot-caption {
+        margin-top: 26px;
+        text-align: center;
+        max-width: 900px;
+        padding: 0 24px;
+    }
+    .shot-caption .cap-kicker {
+        font-family: var(--mono);
+        font-size: clamp(11px, 1.2vw, 15px);
+        letter-spacing: .3em;
+        color: var(--amber);
+        margin-bottom: 8px;
+    }
+    .shot-caption .cap-title {
+        font-size: clamp(20px, 2.6vw, 38px);
+        font-weight: 700;
+        color: #fff;
+    }
+    .shot-caption .cap-desc {
+        margin-top: 10px;
+        font-size: clamp(13px, 1.5vw, 19px);
+        color: var(--dim);
+        line-height: 1.6;
+    }
+
+    /* ---- 特色列表幕 ---- */
+    .feat-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+        width: 82%;
+        max-width: 1100px;
+    }
+    .feat {
+        background: var(--surf-1);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 16px 18px;
+        background-image: var(--scan);
+        text-align: left;
+    }
+    .feat.odd { animation: fadeUp .5s ease both; }
+    .feat b {
+        display: block;
+        color: var(--amber);
+        font-family: var(--mono);
+        font-size: 12px;
+        letter-spacing: .12em;
+        margin-bottom: 4px;
+    }
+    .feat span {
+        font-size: clamp(13px, 1.4vw, 18px);
+        color: var(--text);
+    }
+    @keyframes fadeUp {
+        from { opacity: 0; transform: translateY(14px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ---- 结尾 ---- */
+    #sEnd .end-title {
+        font-size: clamp(36px, 6vw, 90px);
+        font-weight: 800;
+        letter-spacing: .1em;
+        color: #fff;
+        font-family: var(--mono);
+    }
+    #sEnd .end-sub {
+        margin-top: 18px;
+        font-size: clamp(13px, 1.6vw, 22px);
+        color: var(--dim);
+    }
+    #sEnd .end-cta {
+        margin-top: 34px;
+        padding: 14px 44px;
+        border: 1px solid var(--amber);
+        border-radius: 4px;
+        color: var(--amber);
+        font-family: var(--mono);
+        font-size: clamp(13px, 1.6vw, 20px);
+        letter-spacing: .12em;
+        cursor: pointer;
+        background: transparent;
+        transition: background .2s, color .2s;
+    }
+    #sEnd .end-cta:hover { background: var(--amber); color: #1a1205; }
+
+    /* ---- 进度条 / 控制 ---- */
+    #progress {
+        position: absolute; left: 0; bottom: 0;
+        height: 3px;
+        background: var(--blue);
+        width: 0%;
+        z-index: 10;
+        box-shadow: 0 0 10px rgba(74, 144, 217, .8);
+    }
+    #controls {
+        position: absolute; right: 18px; bottom: 16px;
+        display: flex; gap: 8px; z-index: 10;
+    }
+    #controls button {
+        background: rgba(10, 14, 22, .8);
+        border: 1px solid var(--line);
+        color: var(--dim);
+        font-family: var(--mono);
+        font-size: 12px;
+        padding: 6px 12px;
+        border-radius: 3px;
+        cursor: pointer;
+    }
+    #controls button:hover { color: #fff; border-color: var(--blue); }
+
+    /* 扫描线材质 */
+    #stage::after {
+        content: '';
+        position: absolute; inset: 0;
+        background-image: var(--scan);
+        pointer-events: none;
+        z-index: 9;
+        opacity: .5;
+    }
+
+    /* 小屏：特色列表变两列 */
+    @media (max-width: 700px) {
+        .feat-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+</style>
+</head>
+<body>
+<div id="stage-wrap">
+    <div id="stage">
+
+        <!-- 0. 开场 -->
+        <section class="scene" id="s0">
+            <div class="kicker">Meows Space Project</div>
+            <div class="title">MSP-2D</div>
+            <div class="rule"></div>
+            <div class="sub">从一颗星球，飞向整个太空</div>
+        </section>
+
+        <!-- 1. 造船厂 -->
+        <section class="scene" id="s1">
+            <div class="shot-frame"><img src="promo/shot-build.png" alt="造船厂"></div>
+            <div class="shot-caption">
+                <div class="cap-kicker">STEP 01 · 建造</div>
+                <div class="cap-title">想拼什么就拼什么</div>
+                <div class="cap-desc">控制舱、燃料箱、发动机、降落伞、分离器 —— 像积木一样拼出你的火箭。</div>
+            </div>
+        </section>
+
+        <!-- 2. 游戏 -->
+        <section class="scene" id="s2">
+            <div class="shot-frame"><img src="promo/shot-game.png" alt="游戏画面"></div>
+            <div class="shot-caption">
+                <div class="cap-kicker">STEP 02 · 起飞</div>
+                <div class="cap-title">真实引力，真的会掉下来</div>
+                <div class="cap-desc">不是「一直往上飞」。燃料会烧完、速度会变慢、重力会把你拽回去。</div>
+            </div>
+        </section>
+
+        <!-- 3. 特色 -->
+        <section class="scene" id="s3">
+            <div class="feat-grid">
+                <div class="feat"><b>造船厂</b><span>模块化拼装，自由设计</span></div>
+                <div class="feat"><b>真实引力</b><span>反平方重力，绕轨靠速度</span></div>
+                <div class="feat"><b>再入加热</b><span>高速冲进大气会烧起来</span></div>
+                <div class="feat"><b>多级分离</b><span>按空格切断，下级抛离</span></div>
+                <div class="feat"><b>降落伞</b><span>密度越高越鼓，落地重包</span></div>
+                <div class="feat"><b>轨道预测</b><span>虚线显示未来轨迹</span></div>
+                <div class="feat"><b>时间加速</b><span>1x 到 100x，随时变速</span></div>
+                <div class="feat"><b>手机也能玩</b><span>触控按键，小屏适配</span></div>
+                <div class="feat"><b>在线协同</b><span>多端同屏，观战模式</span></div>
+            </div>
+        </section>
+
+        <!-- 4. 结尾 -->
+        <section class="scene" id="sEnd">
+            <div class="end-title">MSP-2D</div>
+            <div class="end-sub">免费 · 开源 · 网页直接玩</div>
+            <button class="end-cta" id="cta">去 玩 一 把</button>
+        </section>
+
+        <div id="progress"></div>
+        <div id="controls">
+            <button id="btn-prev">◀ 上一幕</button>
+            <button id="btn-next">下一幕 ▶</button>
+            <button id="btn-replay">↻ 重播</button>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    const scenes = ['s0', 's1', 's2', 's3', 'sEnd'];
+    const durations = [4000, 5000, 5000, 5000, 6000];  // 每幕毫秒
+    let idx = 0;
+    let timer = null;
+    let startedAt = 0;
+
+    const progressEl = document.getElementById('progress');
+
+    function show(i) {
+        idx = Math.max(0, Math.min(scenes.length - 1, i));
+        scenes.forEach((id, k) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.classList.toggle('active', k === idx);
+        });
+        startedAt = Date.now();
+        scheduleNext();
+    }
+
+    function scheduleNext() {
+        clearTimeout(timer);
+        const dur = durations[idx];
+        timer = setTimeout(() => {
+            if (idx < scenes.length - 1) show(idx + 1);
+            else { progressEl.style.width = '100%'; }
+        }, dur);
+    }
+
+    // 进度条
+    function tick() {
+        if (idx < scenes.length) {
+            const dur = durations[idx];
+            const pct = Math.min(100, ((Date.now() - startedAt) / dur) * 100);
+            progressEl.style.width = pct + '%';
+        }
+        requestAnimationFrame(tick);
+    }
+
+    document.getElementById('btn-next').onclick = () => show(idx + 1);
+    document.getElementById('btn-prev').onclick = () => show(idx - 1);
+    document.getElementById('btn-replay').onclick = () => { progressEl.style.width = '0%'; show(0); };
+
+    document.getElementById('cta').onclick = () => {
+        window.location.href = 'index.html';
+    };
+
+    // 点击画面任意位置 = 下一幕
+    document.getElementById('stage').addEventListener('click', (e) => {
+        if (e.target.closest('#controls') || e.target.closest('#cta')) return;
+        show(idx + 1);
+    });
+
+    // 键盘左右
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') show(idx + 1);
+        if (e.key === 'ArrowLeft') show(idx - 1);
+    });
+
+    // 支持 ?scene=N 直接跳到某一幕（截图/测试用）
+    const qm = /[?&]scene=(\d+)/.exec(location.search);
+    show(qm ? parseInt(qm[1], 10) : 0);
+    tick();
+})();
+</script>
+</body>
+</html>
