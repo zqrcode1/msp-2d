@@ -308,6 +308,20 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             paused = setPauseMenuOpen(!isPauseMenuOpen());
         }
 
+        // 【视角模式】
+        //   'planet' = 星球视角（默认）：画面不转，地面在哪就在哪
+        //   'ship'   = 飞船视角：整幅画面旋转，让指令舱（飞船朝向）永远朝上
+        let viewMode = 'planet';
+        function toggleViewMode() {
+            viewMode = (viewMode === 'planet') ? 'ship' : 'planet';
+            toastQueue.push({
+                title: '视 角',
+                name: viewMode === 'ship' ? '飞船视角' : '星球视角',
+                desc: viewMode === 'ship' ? '画面跟着指令舱转，飞船朝向永远朝上' : '星球视角：地面永远是「下」',
+            });
+            return viewMode;
+        }
+
         // 飞船尺寸（米）—— 和其他一切共用同一个比例
         // 数值虽大（公里级），但和星球 1000 km 是同一把尺子，量纲自洽。
         function shipSizeMeters() {
@@ -1698,6 +1712,22 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             camera.x = rr.x;
             camera.y = rr.y;
 
+            // ==================== 视角（星球视角 / 飞船视角）====================
+            // 飞船视角：整幅画面绕屏幕中心旋转，让「指令舱朝向」（rocket.angle）
+            // 永远朝屏幕正上方。angle=90 时本来就朝上 → 旋转 0。
+            //   屏幕坐标下 rotate(+θ) 是顺时针；要让朝向 (angle-90) 转回 0，
+            //   要旋转 -(angle-90)。
+            // 所有渲染（背景 / 星球 / 轨迹 / 飞船）都在这层旋转里做，
+            // 最后统一 restore。星球视角时 rotation=0，不 save（省得栈增减）。
+            const _viewRad = (viewMode === 'ship')
+                ? -((rocket.angle - 90) * Math.PI / 180) : 0;
+            if (_viewRad !== 0) {
+                ctx.save();
+                ctx.translate(canvasW / 2, canvasH / 2);
+                ctx.rotate(_viewRad);
+                ctx.translate(-canvasW / 2, -canvasH / 2);
+            }
+
             // ---- 天空色 + 星空（背景层，画在世界之前）----
             // 背景默认是太空（黑 + 星）。天空色只在「船在大气里」且「放大到
             // 视野被大气填满」时才接管——远景看星球永远是太空 + 大气光晕。
@@ -1794,6 +1824,9 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                     `高度=${fmtDistance(surfaceDist)} | 坐标=(${rocket.x.toFixed(1)}, ${rocket.y.toFixed(1)})`
                 );
             }
+
+            // 视角旋转的 restore（和上面的 save 成对）
+            if (_viewRad !== 0) ctx.restore();
 
         }
 
@@ -2068,6 +2101,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         Object.assign(window, {
             saveGame, loadGame, toggleAchievementPanel, toggleBgm, showCoopInfo, toggleTouchPanel,
             togglePauseMenu,
+            toggleViewMode,
         });
 
         // ==================== 测试钩子 ====================
@@ -2098,6 +2132,10 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             set timeScaleIdx(v) { timeScaleIdx = v; },   // 测试直接设档，避免按键推 toast 污染队列
             get paused() { return paused; },
             set paused(v) { paused = v; },
+            // 视角模式：'planet' 星球视角 / 'ship' 飞船视角
+            get viewMode() { return viewMode; },
+            set viewMode(v) { viewMode = v; },
+            toggleViewMode,
             // 测试用：菜单开合与 paused 一并归零，防用例间泄漏（模块级 isOpen 粘滞）
             resetPauseState() { paused = false; setPauseMenuOpen(false); },
             shipInfo, shipMass, thrustAccel, shipSpec, gravityAt, atmosphereDensity,
