@@ -15,7 +15,7 @@
 const UPDATE_FEED = 'https://zqrcode1.github.io/msp-2d/version.json';
 
 // 当前版本。发版时改这里（和 docs/version.json 保持一致）
-export const GAME_VERSION = '1.0.3';
+export const GAME_VERSION = '1.0.0';
 
 /**
  * 比较两个版本号，返回 1 / 0 / -1
