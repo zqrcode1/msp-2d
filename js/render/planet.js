@@ -31,7 +31,8 @@ import { groundRadiusAtWorld, MACRO_AMPLITUDE_PX, MESO_AMPLITUDE_PX } from '../w
 import { atmoThickness } from '../world/planet.js';
 import { ATMO_SCALE_HEIGHT } from '../core/constants.js';
 
-const MIAOXING_TEX_URL = 'assets/textures/miaoxing_albedo.png';
+// 【卡通贴图】不是真实星球的样子 —— 扁平色块大陆 + 极地冰盖
+const MIAOXING_TEX_URL = 'assets/textures/miaoxing_albedo_cartoon.png';
 
 const _miaoxingTex = {
     img: null,

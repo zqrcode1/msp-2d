@@ -1686,8 +1686,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             // 吃掉（深度缩放下边缘抖动），屏幕坐标恒在几万 px 内。
             // 描边同理走屏幕空间：world 空间「px/zoom」的线宽在缩小视野时
             // 会膨胀成几万 px 宽的路径，渲染成本随 1/zoom 爆炸。
-            drawPlanetBody(ctx, planet, camera, canvasW, canvasH,
-                (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.00004);
+            // 【不自转】rotRad 固定 0（原来是 performance.now()*0.00004 在转）
+            drawPlanetBody(ctx, planet, camera, canvasW, canvasH, 0);
             drawAtmosphereHalo(ctx, planet, camera, canvasW, canvasH);
 
             // ---- 屏幕层：描边与预测线（线宽恒定屏幕像素，任意缩放成本恒定）----
