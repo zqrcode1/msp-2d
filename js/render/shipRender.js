@@ -90,81 +90,125 @@ export function makeShipRender(deps) {
         const ux = vx / sp, uy = vy / sp;
 
         // 伞的“饱满程度”：密度越高越鼓，1.0 = 全开
-        const fill = Math.max(0, Math.min(1, dens / 0.35));   // 35% 密度以上全鼓
+        const fill = Math.max(0, Math.min(1, dens / 0.35));
         const spinNow = 0.35 + fill * 0.65;
 
-        // 伞绳长度和伞面半径都按「降落伞部件自身」的尺寸算，
-        // 不再用整艘飞船的最大尺寸 —— 否则飞船一长，伞就跟着变得巨大。
-        //   部件 4x4 格 x PART_PX 3.5 = 14px
-        //   radius 约 14~21px，直径 28~42px
+        // 伞面尺寸：按降落伞部件自身尺寸算（不是整船）
         const pt0 = PART_TYPES[part.type];
-        const partSpan = Math.max(pt0.w, pt0.h) * P;   // 部件自身的边长（像素）
-        // 伞面尺寸：张开后要和飞船"有个伞样"——
-        // 真实降落伞张开直径通常是船体的 2~4 倍，这里取大约 1.8~3.6 倍。
-        //   组件 4x4 格 x P3.5 = 14px
-        //   半径 12.6~25.2px -> 直径 25~50px（飞船宽 14 高 49）
-        const ropeLen = partSpan * 0.5;                // 伞绳约半个部件长
-        const radius = partSpan * (0.9 + fill * 0.9);  // 伞面半径：瘪 0.9 倍 / 鼓 1.8 倍
+        const partSpan = Math.max(pt0.w, pt0.h) * P;
+        const ropeLen = partSpan * 0.55;
+        const R = partSpan * (1.05 + fill * 0.85);   // 伞面半径
 
-        // 伞心位置：从伞包部件出发，朝速度反方向升起（每把伞锚在自身部件上）
         const pt = PART_TYPES[part.type];
         const partCX = (part.x + pt.w / 2 - getSpec().centerX) * P;
         const partCY = (getSpec().box.maxY - (part.y + pt.h / 2)) * P;
-        const hang = ropeLen + radius * 0.35;   // 绳子短了，悬挂距离自然跟着小
+        const hang = ropeLen + R * 0.35;
         const cx = partCX - ux * hang;
         const cy = partCY - uy * hang;
 
         c.save();
-        if (heat > 0.05) c.globalAlpha = Math.max(0.45, 1 - heat * 0.6);   // 热流中布面变暗
+        if (heat > 0.05) c.globalAlpha = Math.max(0.45, 1 - heat * 0.6);
 
-        // ---- 伞绳：从伞包部件连到伞心 ----
-        c.strokeStyle = 'rgba(220, 220, 220, 0.85)';
-        c.lineWidth = Math.max(0.4, 0.6);
-        c.beginPath();
-        const anchors = [
-            [partCX - pt.w * P * 0.35, partCY],
-            [partCX + pt.w * P * 0.35, partCY],
-            [partCX, partCY],
-        ];
-        for (const a of anchors) {
-            c.moveTo(a[0], a[1]);
-            c.lineTo(cx, cy);
-        }
-        c.stroke();
-
-        // ---- 伞面：椭圆，短轴沿速度方向（被气流压扁一点） ----
-        const ang = Math.atan2(uy, ux);      // 气流方向
+        // ==================== 伞面：半球形穹顶 ====================
+        // 局部坐标系（rotate(ang) 之后）：
+        //   +x = 速度方向（伞顶朝这里 —— 风从前面来，把伞兜住）
+        //   +y = 垂直方向（伞口左右展开）
+        // 所以：伞顶在 (+R, 0)，伞口在 (0, ±R)
+        const ang = Math.atan2(uy, ux);      // 气流方向（rotate 用）
         c.translate(cx, cy);
         c.rotate(ang);
-        // 伞面：沿气流方向压扁到 0.72，垂直方向保持 1.0
-        c.scale(0.72, 1.0);
+
+        // --- 伞面主体：半球壳 ---
+        // 从伞口左 (-rx, 0) 出发，经伞顶 (0, +ry) 到伞口右 (rx, 0)
+        // 伞口稍微往里凹一点（真实伞口是弧形的）
+        const rx = R * 0.78;    // 伞顶到伞口的距离（纵向）
+        const ry = R;           // 伞口展开宽度的一半（横向）
 
         c.beginPath();
-        c.arc(0, 0, radius * spinNow, 0, Math.PI * 2);
-        // 橙色伞布 + 深浅条纹
-        const grad = c.createLinearGradient(-radius, -radius, radius, radius);
-        grad.addColorStop(0, '#ffb35c');
-        grad.addColorStop(0.5, '#ff8f2e');
-        grad.addColorStop(1, '#e07018');
+        c.moveTo(0, -ry);                                  // 伞口左
+        // 左半边向上拱到伞顶
+        c.bezierCurveTo(rx * 0.55, -ry * 0.98, rx * 0.98, -ry * 0.55, rx, 0);
+        // 右半边向下拱回伞口
+        c.bezierCurveTo(rx * 0.98, ry * 0.55, rx * 0.55, ry * 0.98, 0, ry);
+        // 伞口：一条略凹的弧（往回凹）
+        c.bezierCurveTo(-rx * 0.25, ry * 0.55, -rx * 0.25, -ry * 0.55, 0, -ry);
+        c.closePath();
+
+        // 伞布渐变（左亮右暗：光从左上来）
+        const grad = c.createLinearGradient(0, -ry, rx, ry);
+        grad.addColorStop(0.0, '#ffd7a2');
+        grad.addColorStop(0.30, '#ffb35c');
+        grad.addColorStop(0.65, '#ff9030');
+        grad.addColorStop(1.0, '#cf5f10');
         c.fillStyle = grad;
         c.fill();
-        c.strokeStyle = '#a8541a';
-        c.lineWidth = Math.max(1, radius * 0.055);
-        c.stroke();
 
-        // 几条深色分割线（让伞看起来有褶皱）
-        c.strokeStyle = 'rgba(150, 70, 20, 0.55)';
-        c.lineWidth = Math.max(0.6, radius * 0.035);
-        for (let k = -2; k <= 2; k++) {
-            const yy = k * radius * 0.38 * spinNow;
-            const half = Math.sqrt(Math.max(0, (radius * spinNow) ** 2 - yy * yy));
+        // --- 伞面暗部（右下）---
+        c.save();
+        c.beginPath();
+        c.moveTo(rx * 0.3, ry * 0.2);
+        c.bezierCurveTo(rx * 0.72, ry * 0.35, rx * 0.85, ry * 0.62, rx * 0.6, ry * 0.86);
+        c.bezierCurveTo(rx * 0.4, ry * 0.55, rx * 0.35, ry * 0.4, rx * 0.3, ry * 0.2);
+        c.closePath();
+        c.fillStyle = 'rgba(120, 48, 8, 0.32)';
+        c.fill();
+        c.restore();
+
+        // --- 伞面高光（左上）---
+        c.save();
+        c.beginPath();
+        c.ellipse(rx * 0.42, -ry * 0.5, rx * 0.2, ry * 0.16, -0.4, 0, Math.PI * 2);
+        c.fillStyle = 'rgba(255, 250, 228, 0.42)';
+        c.fill();
+        c.restore();
+
+        // --- 分瓣（经线）：从伞顶往伞口散开 ---
+        c.strokeStyle = 'rgba(150, 70, 20, 0.42)';
+        c.lineWidth = Math.max(0.8, R * 0.04);
+        for (let i = -2; i <= 2; i++) {
+            const t = i / 2.5;      // -0.8 .. 0.8
             c.beginPath();
-            c.moveTo(-half, yy);
-            c.lineTo(half, yy);
+            c.moveTo(rx * 0.95, 0);
+            c.quadraticCurveTo(rx * 0.4, t * ry * 0.62, -rx * 0.05, t * ry * 0.92);
             c.stroke();
         }
 
+        // --- 轮廓描边 ---
+        c.strokeStyle = 'rgba(120, 55, 15, 0.85)';
+        c.lineWidth = Math.max(1, R * 0.055);
+        c.stroke();
+
+        // --- 伞口边缘 ---
+        c.beginPath();
+        c.moveTo(0, -ry * 0.96);
+        c.quadraticCurveTo(-rx * 0.18, 0, 0, ry * 0.96);
+        c.strokeStyle = 'rgba(140, 62, 15, 0.5)';
+        c.lineWidth = Math.max(0.8, R * 0.045);
+        c.stroke();
+
         c.restore();
+
+        // ==================== 伞绳 ====================
+        // 【画在伞面之后】—— 之前先画伞绳，被伞面盖住了看不见。
+        // 多根绳从伞包撑开连到伞口边缘（真实降落伞的样子），
+        // 用世界坐标（不 rotate），这样从伞口连到船上的伞包很自然。
+        c.strokeStyle = 'rgba(205, 210, 218, 0.85)';
+        c.lineWidth = Math.max(0.5, R * 0.032);
+        c.beginPath();
+        const nRopes = 5;
+        const perp2X = -uy, perp2Y = ux;       // 垂直速度（伞口展开方向）
+        for (let i = 0; i < nRopes; i++) {
+            const t = (i / (nRopes - 1)) * 2 - 1;       // -1 .. 1
+            // 伞口边缘的点（世界坐标）
+            const ex = cx - ux * R * 0.16 + perp2X * R * 0.70 * t;
+            const ey = cy - uy * R * 0.16 + perp2Y * R * 0.70 * t;
+            // 起点：伞包上对应的点
+            const sxp = partCX + perp2X * (pt.w * P * 0.25) * t;
+            const syp = partCY + perp2Y * (pt.w * P * 0.25) * t;
+            c.moveTo(sxp, syp);
+            c.lineTo(ex, ey);
+        }
+        c.stroke();
     }
     return { drawShip, drawChute };
 }
