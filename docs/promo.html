@@ -8,15 +8,12 @@
     :root {
         --bg: #05070d;
         --surf-1: rgba(10, 14, 22, .92);
-        --surf-2: #0c1119;
         --line: #2a3f5f;
         --line-strong: #3b5573;
         --blue: #4a90d9;
         --amber: #ffc35c;
-        --green: #45c46e;
-        --red: #ff6a6a;
         --text: #dce8f7;
-        --dim: #6b86a6;
+        --dim: #7f9ab8;
         --mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
         --sans: 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
         --scan: repeating-linear-gradient(0deg, rgba(255,255,255,.02) 0 1px, transparent 1px 3px);
@@ -32,28 +29,9 @@
         -webkit-font-smoothing: antialiased;
     }
 
-    /* 星空背景（CSS 点阵） */
-    body::before {
-        content: '';
-        position: fixed; inset: 0;
-        background-image:
-            radial-gradient(1px 1px at 10% 20%, #fff 50%, transparent 51%),
-            radial-gradient(1px 1px at 80% 15%, #9fd8ff 50%, transparent 51%),
-            radial-gradient(1px 1px at 45% 70%, #fff 50%, transparent 51%),
-            radial-gradient(1px 1px at 92% 55%, #ffd9a0 50%, transparent 51%),
-            radial-gradient(1px 1px at 25% 85%, #fff 50%, transparent 51%),
-            radial-gradient(1px 1px at 60% 40%, #cfe6ff 50%, transparent 51%);
-        background-size: 100% 100%;
-        opacity: .55;
-        animation: twinkle 6s ease-in-out infinite alternate;
-        z-index: 0;
-    }
-    @keyframes twinkle { from { opacity: .35; } to { opacity: .7; } }
-
     #stage-wrap {
         position: fixed; inset: 0;
         display: flex; align-items: center; justify-content: center;
-        z-index: 1;
     }
     #stage {
         position: relative;
@@ -61,256 +39,203 @@
         height: min(100vh, 56.25vw);
         background: #070b12;
         overflow: hidden;
+        cursor: pointer;
+        /* 1280 宽时 1u = 1px：所有字号 / 间距都按舞台宽度缩放 */
+        --u: calc(min(100vw, 177.78vh) / 1280);
         box-shadow: 0 0 80px rgba(74, 144, 217, .15);
+        user-select: none;
     }
 
-    /* 每一幕 */
-    .scene {
-        position: absolute; inset: 0;
-        display: flex; flex-direction: column;
-        align-items: center; justify-content: center;
-        opacity: 0;
-        transform: scale(1.06);
-        transition: opacity .8s ease, transform 1.2s ease;
-        pointer-events: none;
+    /* ---------- 幕与图层 ---------- */
+    .scene { position: absolute; inset: 0; display: none; }
+    .scene.on { display: block; }
+    .layer { position: absolute; inset: 0; opacity: 0; will-change: opacity, transform; }
+    .layer video, .layer img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+    /* 暗角 + 底部压暗，给字幕留出对比度 */
+    #grade {
+        position: absolute; inset: 0; z-index: 5; pointer-events: none;
+        background:
+            radial-gradient(120% 92% at 50% 44%, transparent 52%, rgba(3, 6, 12, .58) 100%),
+            linear-gradient(to top, rgba(3, 6, 12, .8), rgba(3, 6, 12, 0) 36%);
     }
-    .scene.active {
-        opacity: 1;
-        transform: scale(1);
-        pointer-events: auto;
+    #stage::after {
+        content: ''; position: absolute; inset: 0; z-index: 6; pointer-events: none;
+        background-image: var(--scan); opacity: .32;
     }
 
-    /* ---- 开场 ---- */
-    #s0 .title {
-        font-size: clamp(48px, 9vw, 130px);
+    /* ---------- 字幕 ---------- */
+    .cap { position: absolute; z-index: 7; opacity: 0; pointer-events: none; will-change: opacity, transform; }
+    .cap.bl { left: calc(var(--u) * 78); bottom: calc(var(--u) * 78); }
+    .cap.ml { left: calc(var(--u) * 204); top: calc(var(--u) * 236); }
+    .cap .kicker {
+        font-family: var(--mono);
+        font-size: calc(var(--u) * 17);
+        letter-spacing: .32em;
+        color: var(--amber);
+        margin-bottom: calc(var(--u) * 12);
+    }
+    .cap .title {
+        font-size: calc(var(--u) * 54);
         font-weight: 800;
-        letter-spacing: .12em;
+        letter-spacing: .05em;
         color: #fff;
-        text-shadow: 0 0 40px rgba(74, 144, 217, .55);
-        font-family: var(--mono);
+        text-shadow: 0 calc(var(--u) * 2) calc(var(--u) * 20) rgba(0, 0, 0, .75);
+        white-space: nowrap;
     }
-    #s0 .kicker {
-        font-family: var(--mono);
-        font-size: clamp(12px, 1.6vw, 20px);
-        letter-spacing: .5em;
-        color: var(--amber);
-        margin-bottom: 10px;
-        text-transform: uppercase;
-    }
-    #s0 .rule {
-        width: min(60%, 700px);
-        height: 2px;
-        margin: 26px 0;
-        background: linear-gradient(90deg, transparent, var(--blue), transparent);
-    }
-    #s0 .sub {
-        font-size: clamp(14px, 2vw, 26px);
-        color: var(--dim);
-        letter-spacing: .08em;
-    }
-
-    /* ---- 截图幕 ---- */
-    .shot-frame {
-        position: relative;
-        width: 76%;
-        max-width: 1100px;
+    .cap.ml .title { font-size: calc(var(--u) * 44); }
+    .cap .counter {
+        margin-top: calc(var(--u) * 16);
+        display: inline-block;
+        padding: calc(var(--u) * 7) calc(var(--u) * 14);
         border: 1px solid var(--line-strong);
-        border-radius: 6px;
-        overflow: hidden;
-        box-shadow: 0 12px 60px rgba(0, 0, 0, .55), 0 0 0 1px rgba(74, 144, 217, .12);
-    }
-    .shot-frame img {
-        display: block;
-        width: 100%;
-        height: auto;
-    }
-    .shot-caption {
-        margin-top: 26px;
-        text-align: center;
-        max-width: 900px;
-        padding: 0 24px;
-    }
-    .shot-caption .cap-kicker {
+        border-radius: calc(var(--u) * 4);
+        background: rgba(8, 12, 20, .78);
         font-family: var(--mono);
-        font-size: clamp(11px, 1.2vw, 15px);
-        letter-spacing: .3em;
-        color: var(--amber);
-        margin-bottom: 8px;
-    }
-    .shot-caption .cap-title {
-        font-size: clamp(20px, 2.6vw, 38px);
-        font-weight: 700;
-        color: #fff;
-    }
-    .shot-caption .cap-desc {
-        margin-top: 10px;
-        font-size: clamp(13px, 1.5vw, 19px);
-        color: var(--dim);
-        line-height: 1.6;
+        font-size: calc(var(--u) * 19);
+        letter-spacing: .06em;
+        color: var(--text);
     }
 
-    /* ---- 特色列表幕 ---- */
+    /* ---------- 钩子大字 ---------- */
+    .word {
+        position: absolute; z-index: 8; opacity: 0; pointer-events: none;
+        left: calc(var(--u) * 118); top: 50%;
+        display: flex; flex-direction: column; align-items: flex-start;
+        will-change: opacity, transform;
+    }
+    .word b {
+        font-size: calc(var(--u) * 250);
+        font-weight: 900;
+        line-height: 1;
+        color: #fff;
+        text-shadow:
+            0 0 calc(var(--u) * 70) rgba(255, 140, 50, .55),
+            0 calc(var(--u) * 6) calc(var(--u) * 34) rgba(0, 0, 0, .65);
+    }
+    .word span {
+        margin-top: calc(var(--u) * 22);
+        font-size: calc(var(--u) * 34);
+        font-weight: 700;
+        letter-spacing: .22em;
+        color: var(--amber);
+        text-shadow: 0 calc(var(--u) * 2) calc(var(--u) * 14) rgba(0, 0, 0, .85);
+    }
+
+    /* ---------- 特性快闪 ---------- */
+    .feat-wrap {
+        position: absolute; inset: 0; z-index: 8; pointer-events: none;
+        display: flex; align-items: center; justify-content: center;
+    }
     .feat-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 14px;
-        width: 82%;
-        max-width: 1100px;
+        display: grid; grid-template-columns: repeat(3, 1fr);
+        gap: calc(var(--u) * 18);
+        width: calc(var(--u) * 1060);
     }
     .feat {
         background: var(--surf-1);
         border: 1px solid var(--line);
-        border-radius: 4px;
-        padding: 16px 18px;
+        border-radius: calc(var(--u) * 5);
+        padding: calc(var(--u) * 22) calc(var(--u) * 24);
         background-image: var(--scan);
-        text-align: left;
+        opacity: 0;
+        will-change: opacity, transform;
     }
-    .feat.odd { animation: fadeUp .5s ease both; }
+    .feat.hot { border-color: var(--amber); box-shadow: 0 0 calc(var(--u) * 34) rgba(255, 195, 92, .28); }
     .feat b {
         display: block;
-        color: var(--amber);
         font-family: var(--mono);
-        font-size: 12px;
-        letter-spacing: .12em;
-        margin-bottom: 4px;
+        font-size: calc(var(--u) * 15);
+        letter-spacing: .16em;
+        color: var(--amber);
+        margin-bottom: calc(var(--u) * 9);
     }
-    .feat span {
-        font-size: clamp(13px, 1.4vw, 18px);
-        color: var(--text);
-    }
-    @keyframes fadeUp {
-        from { opacity: 0; transform: translateY(14px); }
-        to { opacity: 1; transform: translateY(0); }
-    }
+    .feat span { font-size: calc(var(--u) * 25); color: var(--text); }
 
-    /* ---- 结尾 ---- */
-    #sEnd .end-title {
-        font-size: clamp(36px, 6vw, 90px);
+    /* ---------- 结尾 ---------- */
+    .cta-wrap {
+        position: absolute; inset: 0; z-index: 9;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        opacity: 0; pointer-events: none;
+    }
+    .cta-wrap .t {
+        font-family: var(--mono);
+        font-size: calc(var(--u) * 122);
         font-weight: 800;
-        letter-spacing: .1em;
+        letter-spacing: .14em;
+        padding-left: .14em;
         color: #fff;
-        font-family: var(--mono);
+        text-shadow: 0 0 calc(var(--u) * 44) rgba(74, 144, 217, .6);
     }
-    #sEnd .end-sub {
-        margin-top: 18px;
-        font-size: clamp(13px, 1.6vw, 22px);
-        color: var(--dim);
+    .cta-wrap .rule {
+        width: calc(var(--u) * 520); height: 2px;
+        margin: calc(var(--u) * 26) 0;
+        background: linear-gradient(90deg, transparent, var(--blue), transparent);
     }
-    #sEnd .end-cta {
-        margin-top: 34px;
-        padding: 14px 44px;
+    .cta-wrap .s { font-size: calc(var(--u) * 26); letter-spacing: .1em; color: var(--dim); }
+    .cta-wrap a {
+        margin-top: calc(var(--u) * 42);
+        padding: calc(var(--u) * 16) calc(var(--u) * 54);
         border: 1px solid var(--amber);
-        border-radius: 4px;
+        border-radius: calc(var(--u) * 4);
         color: var(--amber);
+        background: rgba(8, 12, 20, .5);
         font-family: var(--mono);
-        font-size: clamp(13px, 1.6vw, 20px);
-        letter-spacing: .12em;
-        cursor: pointer;
-        background: transparent;
+        font-size: calc(var(--u) * 22);
+        letter-spacing: .16em;
+        text-decoration: none;
+        pointer-events: auto;
         transition: background .2s, color .2s;
     }
-    #sEnd .end-cta:hover { background: var(--amber); color: #1a1205; }
+    .cta-wrap a:hover { background: var(--amber); color: #1a1205; }
 
-    /* ---- 进度条 / 控制 ---- */
-    #progress {
-        position: absolute; left: 0; bottom: 0;
-        height: 3px;
+    /* ---------- 角标 / 进度条 / 控制 ---------- */
+    #hud {
+        position: absolute; z-index: 10; pointer-events: none;
+        left: 50%; transform: translateX(-50%); top: calc(var(--u) * 24);
+        white-space: nowrap;
+        font-family: var(--mono);
+        font-size: calc(var(--u) * 14);
+        letter-spacing: .26em;
+        color: rgba(220, 232, 247, .55);
+    }
+    #bar { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--u) * 28); z-index: 11; }
+    #bar i {
+        position: absolute; left: 0; bottom: 0; height: 3px; width: 0;
         background: var(--blue);
-        width: 0%;
-        z-index: 10;
         box-shadow: 0 0 10px rgba(74, 144, 217, .8);
     }
+    #bar u { position: absolute; bottom: 0; width: 1px; height: 7px; background: rgba(220, 232, 247, .3); }
     #controls {
-        position: absolute; right: 18px; bottom: 16px;
-        display: flex; gap: 8px; z-index: 10;
+        position: absolute; z-index: 12;
+        right: calc(var(--u) * 20); bottom: calc(var(--u) * 14);
+        display: flex; gap: calc(var(--u) * 8);
     }
     #controls button {
-        background: rgba(10, 14, 22, .8);
+        background: rgba(10, 14, 22, .82);
         border: 1px solid var(--line);
         color: var(--dim);
         font-family: var(--mono);
-        font-size: 12px;
-        padding: 6px 12px;
+        font-size: calc(var(--u) * 13);
+        padding: calc(var(--u) * 6) calc(var(--u) * 12);
         border-radius: 3px;
         cursor: pointer;
     }
     #controls button:hover { color: #fff; border-color: var(--blue); }
-
-    /* 扫描线材质 */
-    #stage::after {
-        content: '';
-        position: absolute; inset: 0;
-        background-image: var(--scan);
-        pointer-events: none;
-        z-index: 9;
-        opacity: .5;
-    }
-
-    /* 小屏：特色列表变两列 */
-    @media (max-width: 700px) {
-        .feat-grid { grid-template-columns: repeat(2, 1fr); }
-    }
 </style>
 </head>
 <body>
 <div id="stage-wrap">
     <div id="stage">
-
-        <!-- 0. 开场 -->
-        <section class="scene" id="s0">
-            <div class="kicker">Meows Space Project</div>
-            <div class="title">MSP-2D</div>
-            <div class="rule"></div>
-            <div class="sub">从一颗星球，飞向整个太空</div>
-        </section>
-
-        <!-- 1. 造船厂 -->
-        <section class="scene" id="s1">
-            <div class="shot-frame"><img src="promo/shot-build.png" alt="造船厂"></div>
-            <div class="shot-caption">
-                <div class="cap-kicker">STEP 01 · 建造</div>
-                <div class="cap-title">想拼什么就拼什么</div>
-                <div class="cap-desc">控制舱、燃料箱、发动机、降落伞、分离器 —— 像积木一样拼出你的火箭。</div>
-            </div>
-        </section>
-
-        <!-- 2. 游戏 -->
-        <section class="scene" id="s2">
-            <div class="shot-frame"><img src="promo/shot-game.png" alt="游戏画面"></div>
-            <div class="shot-caption">
-                <div class="cap-kicker">STEP 02 · 起飞</div>
-                <div class="cap-title">真实引力，真的会掉下来</div>
-                <div class="cap-desc">不是「一直往上飞」。燃料会烧完、速度会变慢、重力会把你拽回去。</div>
-            </div>
-        </section>
-
-        <!-- 3. 特色 -->
-        <section class="scene" id="s3">
-            <div class="feat-grid">
-                <div class="feat"><b>造船厂</b><span>模块化拼装，自由设计</span></div>
-                <div class="feat"><b>真实引力</b><span>反平方重力，绕轨靠速度</span></div>
-                <div class="feat"><b>再入加热</b><span>高速冲进大气会烧起来</span></div>
-                <div class="feat"><b>多级分离</b><span>按空格切断，下级抛离</span></div>
-                <div class="feat"><b>降落伞</b><span>密度越高越鼓，落地重包</span></div>
-                <div class="feat"><b>轨道预测</b><span>虚线显示未来轨迹</span></div>
-                <div class="feat"><b>时间加速</b><span>1x 到 100x，随时变速</span></div>
-                <div class="feat"><b>手机也能玩</b><span>触控按键，小屏适配</span></div>
-                <div class="feat"><b>在线协同</b><span>多端同屏，观战模式</span></div>
-            </div>
-        </section>
-
-        <!-- 4. 结尾 -->
-        <section class="scene" id="sEnd">
-            <div class="end-title">MSP-2D</div>
-            <div class="end-sub">免费 · 开源 · 网页直接玩</div>
-            <button class="end-cta" id="cta">去 玩 一 把</button>
-        </section>
-
-        <div id="progress"></div>
+        <div id="grade"></div>
+        <div id="hud"></div>
+        <div id="bar"><i></i></div>
         <div id="controls">
-            <button id="btn-prev">◀ 上一幕</button>
-            <button id="btn-next">下一幕 ▶</button>
-            <button id="btn-replay">↻ 重播</button>
+            <button id="btn-play" type="button">暂停</button>
+            <button id="btn-prev" type="button">◀ 上一幕</button>
+            <button id="btn-next" type="button">下一幕 ▶</button>
+            <button id="btn-replay" type="button">↻ 重播</button>
+            <button id="btn-sound" type="button">开声</button>
         </div>
     </div>
 </div>
@@ -318,68 +243,450 @@
 <script>
 (function () {
     'use strict';
-    const scenes = ['s0', 's1', 's2', 's3', 'sEnd'];
-    const durations = [4000, 5000, 5000, 5000, 6000];  // 每幕毫秒
-    let idx = 0;
-    let timer = null;
-    let startedAt = 0;
 
-    const progressEl = document.getElementById('progress');
+    // ==================== 素材与分镜配置 ====================
+    // 媒体根目录：拷回 msp-2d/docs/ 时保持 promo.html + promo/ 的相对结构即可
+    var MEDIA = 'promo/';
+    // 背景音乐优先用仓库自带的 ../miaosic/BGM-Higher.mp3（拷进 docs/ 后生效，不重复占仓库体积）；
+    // 在宣传片工作区预览时没有这个文件，自动退回 promo/bgm.mp3
+    var BGM = '../miaosic/BGM-Higher.mp3';
+    var BGM_FALLBACK = MEDIA + 'bgm.mp3';
 
-    function show(i) {
-        idx = Math.max(0, Math.min(scenes.length - 1, i));
-        scenes.forEach((id, k) => {
-            const el = document.getElementById(id);
-            if (!el) return;
-            el.classList.toggle('active', k === idx);
-        });
-        startedAt = Date.now();
-        scheduleNext();
-    }
-
-    function scheduleNext() {
-        clearTimeout(timer);
-        const dur = durations[idx];
-        timer = setTimeout(() => {
-            if (idx < scenes.length - 1) show(idx + 1);
-            else { progressEl.style.width = '100%'; }
-        }, dur);
-    }
-
-    // 进度条
-    function tick() {
-        if (idx < scenes.length) {
-            const dur = durations[idx];
-            const pct = Math.min(100, ((Date.now() - startedAt) / dur) * 100);
-            progressEl.style.width = pct + '%';
+    // 每一幕：dur 秒；layers 是画面层（视频 / 图片）；caps 是字幕；overlap 是与下一幕的叠化时长
+    // 视频层：from = 从素材第几秒开始用；rot = 整体旋转角度（旧版发射场是斜的，转 180° 摆正）
+    var SCENES = [
+        {
+            id: 'hook', name: '钩子', dur: 3.4, overlap: 0.25,
+            layers: [
+                { type: 'video', src: 'clips/crash.mp4', at: 0, dur: 1.1, from: 0.7, rot: 180 },
+                { type: 'video', src: 'clips/reentry-close.mp4', at: 1.1, dur: 1.1, from: 0.15 },
+                { type: 'video', src: 'clips/launch.mp4', at: 2.2, dur: 1.2, from: 0.3, rot: 180, fadeOut: 0.25 }
+            ],
+            words: [
+                { at: 0.04, dur: 1.02, ch: '炸', line: '撞狠了，会炸' },
+                { at: 1.14, dur: 1.02, ch: '烧', line: '冲太快，会烧' },
+                { at: 2.24, dur: 1.12, ch: '飞', line: '入轨了，才叫飞' }
+            ]
+        },
+        {
+            id: 'build', name: '建造', dur: 7, overlap: 0.3,
+            layers: [
+                { type: 'image', src: 'stills/build-1-empty.jpg', at: 0, dur: 1.9, s0: 1, s1: 1.05 },
+                { type: 'image', src: 'stills/build-2-core.jpg', at: 1.6, dur: 1.9, fadeIn: 0.3, s0: 1, s1: 1.05 },
+                { type: 'image', src: 'stills/build-3-mirror.jpg', at: 3.2, dur: 1.9, fadeIn: 0.3, s0: 1, s1: 1.05 },
+                { type: 'image', src: 'stills/build-4-ready.jpg', at: 4.8, dur: 2.2, fadeIn: 0.3, s0: 1, s1: 1.05, fadeOut: 0.3 }
+            ],
+            caps: [{ at: 0.35, dur: 6.3, pos: 'ml', kicker: 'STEP 01 · 建造', title: '从零开始，自己拼' }],
+            counter: [
+                { at: 0.35, text: '部件 0 / 60' },
+                { at: 1.6, text: '部件 2 / 60' },
+                { at: 3.2, text: '部件 6 / 60 · 镜像对称' },
+                { at: 4.8, text: '部件 11 / 60 · 推重比 2.82:1 · 可以发射' }
+            ]
+        },
+        {
+            id: 'launch', name: '起飞', dur: 6, overlap: 0.3,
+            layers: [{ type: 'video', src: 'clips/launch.mp4', at: 0, dur: 6, from: 0.4, rot: 180, fadeIn: 0.3, fadeOut: 0.3 }],
+            caps: [{ at: 0.5, dur: 5.1, kicker: 'STEP 02 · 起飞', title: '点火，升空' }]
+        },
+        {
+            id: 'staging', name: '分离', dur: 5, overlap: 0.3,
+            layers: [{ type: 'video', src: 'clips/staging.mp4', at: 0, dur: 5, from: 0.8, fadeIn: 0.3, fadeOut: 0.3 }],
+            caps: [{ at: 0.6, dur: 4.1, kicker: 'STEP 03 · 分离', title: '一级分离' }]
+        },
+        {
+            id: 'orbit', name: '入轨', dur: 7, overlap: 0.3,
+            layers: [{ type: 'video', src: 'clips/orbit.mp4', at: 0, dur: 7, from: 1.0, fadeIn: 0.3, fadeOut: 0.3 }],
+            caps: [{ at: 0.6, dur: 6.0, kicker: 'STEP 04 · 入轨', title: '进入轨道' }]
+        },
+        {
+            id: 'reentry', name: '再入', dur: 6, overlap: 0.3,
+            layers: [
+                { type: 'video', src: 'clips/reentry-close.mp4', at: 0, dur: 2.0, from: 0.2, fadeIn: 0.3, fadeOut: 0.4 },
+                { type: 'video', src: 'clips/reentry.mp4', at: 1.6, dur: 4.4, from: 1.2, fadeIn: 0.4, fadeOut: 0.3 }
+            ],
+            caps: [{ at: 0.5, dur: 5.1, kicker: 'STEP 05 · 再入', title: '再入大气层' }]
+        },
+        {
+            id: 'chute', name: '降落', dur: 5, overlap: 0.3,
+            layers: [{ type: 'video', src: 'clips/chute.mp4', at: 0, dur: 5, from: 0.5, fadeIn: 0.3, fadeOut: 0.3 }],
+            caps: [{ at: 0.6, dur: 4.1, kicker: 'STEP 06 · 降落', title: '开伞，平安落地' }]
+        },
+        {
+            id: 'feat', name: '特性', dur: 5.8, overlap: 0.3,
+            layers: [{ type: 'image', src: 'stills/menu.jpg', at: 0, dur: 5.8, fadeIn: 0.3, fadeOut: 0.3, blur: 5, dim: 0.45 }],
+            feats: [
+                ['造船厂', '模块化拼装，自由设计'],
+                ['真实引力', '反平方重力，绕轨靠速度'],
+                ['再入加热', '高速冲进大气会烧起来'],
+                ['多级分离', '一级抛离，二级继续飞'],
+                ['降落伞', '密度越高越鼓，落地重包'],
+                ['轨道预测', '虚线显示未来轨迹'],
+                ['时间加速', '1x 到 100x，随时变速'],
+                ['手机也能玩', '触控按键，小屏适配'],
+                ['在线协同', '多端同屏，观战模式']
+            ]
+        },
+        {
+            id: 'cta', name: '结尾', dur: 5.4, overlap: 0,
+            layers: [{ type: 'video', src: 'clips/orbit.mp4', at: 0, dur: 5.4, from: 2.5, fadeIn: 0.4, dim: 0.42 }],
+            cta: true
         }
-        requestAnimationFrame(tick);
+    ];
+
+    // ==================== 搭建 DOM ====================
+    var stage = document.getElementById('stage');
+    var hudEl = document.getElementById('hud');
+    var barEl = document.getElementById('bar');
+    var barFill = barEl.querySelector('i');
+    var btnPlay = document.getElementById('btn-play');
+    var btnPrev = document.getElementById('btn-prev');
+    var btnNext = document.getElementById('btn-next');
+    var btnReplay = document.getElementById('btn-replay');
+    var btnSound = document.getElementById('btn-sound');
+
+    var u = 1;                       // 1u 对应的像素数（舞台宽 / 1280）
+    function measure() { u = stage.clientWidth / 1280 || 1; }
+    measure();
+    window.addEventListener('resize', measure);
+
+    function el(tag, cls, text) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        return e;
     }
 
-    document.getElementById('btn-next').onclick = () => show(idx + 1);
-    document.getElementById('btn-prev').onclick = () => show(idx - 1);
-    document.getElementById('btn-replay').onclick = () => { progressEl.style.width = '0%'; show(0); };
+    var TOTAL = 0;
+    SCENES.forEach(function (S, i) {
+        S.index = i;
+        S.start = TOTAL;
+        TOTAL += S.dur;
+        S.on = false;
 
-    document.getElementById('cta').onclick = () => {
-        window.location.href = 'index.html';
-    };
+        S.el = el('div', 'scene');
+        S.el.id = 'scene-' + S.id;
+        stage.insertBefore(S.el, document.getElementById('grade'));
 
-    // 点击画面任意位置 = 下一幕
-    document.getElementById('stage').addEventListener('click', (e) => {
-        if (e.target.closest('#controls') || e.target.closest('#cta')) return;
-        show(idx + 1);
+        (S.layers || []).forEach(function (L) {
+            L.el = el('div', 'layer');
+            if (L.type === 'video') {
+                L.media = document.createElement('video');
+                L.media.muted = true;
+                L.media.playsInline = true;
+                L.media.preload = 'auto';
+                L.media.setAttribute('muted', '');
+                L.media.setAttribute('playsinline', '');
+            } else {
+                L.media = document.createElement('img');
+                L.media.alt = '';
+            }
+            if (L.blur || L.dim) {
+                L.media.style.filter = 'blur(' + ((L.blur || 0) * u).toFixed(1) + 'px) brightness(' + (L.dim || 1) + ')';
+            }
+            L.loaded = false;
+            L.el.appendChild(L.media);
+            S.el.appendChild(L.el);
+        });
+
+        (S.caps || []).forEach(function (C) {
+            C.el = el('div', 'cap ' + (C.pos || 'bl'));
+            C.el.appendChild(el('div', 'kicker', C.kicker));
+            C.el.appendChild(el('div', 'title', C.title));
+            if (S.counter) {
+                C.counterEl = el('div', 'counter', '');
+                C.el.appendChild(C.counterEl);
+            }
+            S.el.appendChild(C.el);
+        });
+
+        (S.words || []).forEach(function (W) {
+            W.el = el('div', 'word');
+            W.el.appendChild(el('b', '', W.ch));
+            W.lineEl = el('span', '', W.line);
+            W.el.appendChild(W.lineEl);
+            S.el.appendChild(W.el);
+        });
+
+        if (S.feats) {
+            var wrap = el('div', 'feat-wrap');
+            var grid = el('div', 'feat-grid');
+            S.featEls = S.feats.map(function (f) {
+                var cell = el('div', 'feat');
+                cell.appendChild(el('b', '', f[0]));
+                cell.appendChild(el('span', '', f[1]));
+                grid.appendChild(cell);
+                return cell;
+            });
+            wrap.appendChild(grid);
+            S.el.appendChild(wrap);
+        }
+
+        if (S.cta) {
+            S.ctaEl = el('div', 'cta-wrap');
+            S.ctaEl.appendChild(el('div', 't', 'MSP-2D'));
+            S.ctaEl.appendChild(el('div', 'rule'));
+            S.ctaEl.appendChild(el('div', 's', '免费 · 开源 · 网页直接玩'));
+            var a = el('a', '', '去 玩 一 把');
+            a.href = 'index.html';
+            S.ctaEl.appendChild(a);
+            S.el.appendChild(S.ctaEl);
+        }
+
+        // 进度条上的幕分隔刻度
+        var mark = el('u');
+        mark.style.left = (S.start / TOTAL * 100) + '%';
+        barEl.appendChild(mark);
     });
 
-    // 键盘左右
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowRight') show(idx + 1);
-        if (e.key === 'ArrowLeft') show(idx - 1);
+    // ==================== 媒体加载 ====================
+    function ensureLayer(L) {
+        if (L.loaded) return;
+        L.loaded = true;
+        L.media.src = MEDIA + L.src;
+        if (L.type === 'video') { try { L.media.load(); } catch (e) { /* 忽略 */ } }
+    }
+    function ensureScene(S) {
+        (S.layers || []).forEach(ensureLayer);
+    }
+    function pauseScene(S) {
+        (S.layers || []).forEach(function (L) {
+            if (L.type === 'video' && L.loaded && !L.media.paused) L.media.pause();
+        });
+    }
+
+    // ==================== 时间轴 ====================
+    var T = 0;
+    var playing = true;
+    var last = 0;
+
+    function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+    function syncVideo(L, target) {
+        var v = L.media;
+        if (!L.loaded || !isFinite(v.duration) || v.duration <= 0) return;
+        var t = clamp(target, 0, v.duration - 0.05);
+        if (!playing || t >= v.duration - 0.12) {
+            // 暂停 / 定位 / 素材播完：停在目标帧
+            if (Math.abs(v.currentTime - t) > 0.03) v.currentTime = t;
+            if (!v.paused) v.pause();
+            return;
+        }
+        if (Math.abs(v.currentTime - t) > 0.35) v.currentTime = t;
+        if (v.paused) {
+            var p = v.play();
+            if (p && p.catch) p.catch(function () { /* 自动播放被拦就算了，下一帧再试 */ });
+        }
+    }
+
+    function paintLayer(S, L, lt) {
+        var tin = L.at, tout = L.at + L.dur;
+        if (lt < tin - 0.02 || lt > tout + 0.02) {
+            L.el.style.opacity = 0;
+            if (L.type === 'video' && L.loaded && !L.media.paused) L.media.pause();
+            return;
+        }
+        var o = 1;
+        if (L.fadeIn) o = Math.min(o, (lt - tin) / L.fadeIn);
+        if (L.fadeOut) o = Math.min(o, (tout - lt) / L.fadeOut);
+        L.el.style.opacity = clamp(o, 0, 1).toFixed(3);
+        var p = clamp((lt - tin) / L.dur, 0, 1);
+        var s0 = L.s0 || 1, s1 = L.s1 || s0;
+        L.el.style.transform = 'rotate(' + (L.rot || 0) + 'deg) scale(' + (s0 + (s1 - s0) * p).toFixed(4) + ')';
+        if (L.type === 'video') syncVideo(L, (L.from || 0) + (lt - tin));
+    }
+
+    function paintCap(C, lt) {
+        var tin = C.at, tout = C.at + C.dur;
+        if (lt < tin || lt > tout) { C.el.style.opacity = 0; return; }
+        var kin = clamp((lt - tin) / 0.35, 0, 1);
+        var kout = clamp((tout - lt) / 0.3, 0, 1);
+        C.el.style.opacity = Math.min(kin, kout).toFixed(3);
+        C.el.style.transform = 'translateY(' + ((1 - kin) * 16 * u).toFixed(1) + 'px)';
+    }
+
+    function paintCounter(S, lt) {
+        var C = S.caps && S.caps[0];
+        if (!C || !C.counterEl) return;
+        var cur = null;
+        for (var i = 0; i < S.counter.length; i++) if (lt >= S.counter[i].at) cur = S.counter[i];
+        if (!cur) { C.counterEl.style.opacity = 0; return; }
+        if (C.counterCur !== cur) { C.counterCur = cur; C.counterEl.textContent = cur.text; }
+        var k = clamp((lt - cur.at) / 0.25, 0, 1) * clamp((S.dur - lt) / 0.3, 0, 1);
+        C.counterEl.style.opacity = k.toFixed(3);
+    }
+
+    function paintWord(W, lt) {
+        var tin = W.at, tout = W.at + W.dur;
+        if (lt < tin || lt > tout) { W.el.style.opacity = 0; return; }
+        var k = lt - tin;
+        var o = Math.min(clamp(k / 0.1, 0, 1), clamp((tout - lt) / 0.14, 0, 1));
+        W.el.style.opacity = o.toFixed(3);
+        W.el.style.transform = 'translateY(-50%) scale(' + (1.55 - 0.55 * clamp(k / 0.22, 0, 1)).toFixed(3) + ')';
+        W.lineEl.style.opacity = clamp((k - 0.16) / 0.2, 0, 1).toFixed(3);
+    }
+
+    function paintFeats(S, lt) {
+        for (var i = 0; i < S.featEls.length; i++) {
+            var tin = 0.15 + i * 0.6;
+            var k = clamp((lt - tin) / 0.22, 0, 1);
+            var cell = S.featEls[i];
+            if (k <= 0) { cell.style.opacity = 0; continue; }
+            cell.style.opacity = k.toFixed(3);
+            cell.style.transform = 'translateY(' + ((1 - k) * 18 * u).toFixed(1) + 'px) scale(' + (1 + (1 - k) * 0.07).toFixed(3) + ')';
+            cell.classList.toggle('hot', lt >= tin && lt < tin + 0.6);
+        }
+    }
+
+    function paintCta(S, lt) {
+        var k = clamp((lt - 0.25) / 0.6, 0, 1);
+        S.ctaEl.style.opacity = k.toFixed(3);
+        S.ctaEl.style.transform = 'scale(' + (0.95 + 0.05 * k).toFixed(3) + ')';
+    }
+
+    function sceneAt(t) {
+        for (var i = SCENES.length - 1; i >= 0; i--) if (t >= SCENES[i].start) return i;
+        return 0;
+    }
+
+    function render() {
+        var cur = -1;
+        for (var i = 0; i < SCENES.length; i++) {
+            var S = SCENES[i];
+            var lt = T - S.start;
+            var on = lt >= -0.02 && lt <= S.dur + S.overlap + 0.02;
+            if (on !== S.on) {
+                S.on = on;
+                S.el.classList.toggle('on', on);
+                if (on) {
+                    ensureScene(S);
+                    if (i + 1 < SCENES.length) ensureScene(SCENES[i + 1]);   // 预载下一幕
+                } else {
+                    pauseScene(S);
+                }
+            }
+            if (!on) continue;
+            if (lt >= 0) cur = i;
+            (S.layers || []).forEach(function (L) { paintLayer(S, L, lt); });
+            (S.caps || []).forEach(function (C) { paintCap(C, lt); });
+            if (S.counter) paintCounter(S, lt);
+            (S.words || []).forEach(function (W) { paintWord(W, lt); });
+            if (S.feats) paintFeats(S, lt);
+            if (S.cta) paintCta(S, lt);
+        }
+        if (cur < 0) cur = sceneAt(T);
+        var S0 = SCENES[cur];
+        hudEl.textContent = pad(cur + 1) + ' / ' + pad(SCENES.length) + ' · ' + S0.name;
+        barFill.style.width = (T / TOTAL * 100).toFixed(2) + '%';
+        syncAudio();
+    }
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+    // ==================== 背景音乐（默认静音，点「开声」才放）====================
+    var audio = new Audio();
+    audio.style.display = 'none';
+    document.body.appendChild(audio);   // 挂到页面上，方便调试时直接看状态
+    audio.loop = true;
+    audio.volume = 0.5;
+    audio.preload = 'none';
+    var sound = false;
+    audio.addEventListener('error', function () {
+        // 主路径取不到（工作区预览）→ 换 promo/bgm.mp3，等元数据到了下一帧自动开播
+        if (sound && audio.src.indexOf('promo/bgm.mp3') < 0) audio.src = BGM_FALLBACK;
     });
 
-    // 支持 ?scene=N 直接跳到某一幕（截图/测试用）
-    const qm = /[?&]scene=(\d+)/.exec(location.search);
-    show(qm ? parseInt(qm[1], 10) : 0);
-    tick();
+    function syncAudio() {
+        if (!sound) return;
+        if (!playing) { if (!audio.paused) audio.pause(); return; }
+        // 元数据还没到时 duration 是 NaN：照样要先调 play()，浏览器才会去加载
+        if (isFinite(audio.duration) && audio.duration > 0) {
+            var t = T % audio.duration;
+            if (Math.abs(audio.currentTime - t) > 0.4) audio.currentTime = t;
+        }
+        if (audio.paused) {
+            var p = audio.play();
+            if (p && p.catch) p.catch(function () { /* 需要用户手势：等下一次点击 */ });
+        }
+    }
+    function setSound(on) {
+        sound = on;
+        btnSound.textContent = on ? '静音' : '开声';
+        if (on) {
+            if (!audio.src) audio.src = BGM;
+            syncAudio();
+        } else if (!audio.paused) {
+            audio.pause();
+        }
+    }
+
+    // ==================== 控制 ====================
+    function setPlaying(on) {
+        playing = on;
+        btnPlay.textContent = on ? '暂停' : '播放';
+        last = 0;
+    }
+    function seek(t) {
+        T = clamp(t, 0, TOTAL);
+        last = 0;
+        render();
+    }
+    function gotoScene(i) {
+        i = clamp(i, 0, SCENES.length - 1);
+        seek(SCENES[i].start + 0.001);
+    }
+    function togglePlay() {
+        if (!playing && T >= TOTAL - 0.01) seek(0);
+        setPlaying(!playing);
+    }
+
+    btnPlay.onclick = function (e) { e.stopPropagation(); togglePlay(); };
+    btnPrev.onclick = function (e) { e.stopPropagation(); gotoScene(sceneAt(T) - 1); };
+    btnNext.onclick = function (e) { e.stopPropagation(); gotoScene(sceneAt(T) + 1); };
+    btnReplay.onclick = function (e) { e.stopPropagation(); seek(0); setPlaying(true); };
+    btnSound.onclick = function (e) { e.stopPropagation(); setSound(!sound); };
+
+    stage.addEventListener('click', function (e) {
+        if (e.target.closest('#controls') || e.target.closest('#bar') || e.target.closest('a')) return;
+        togglePlay();
+    });
+    barEl.addEventListener('click', function (e) {
+        var r = barEl.getBoundingClientRect();
+        seek(clamp((e.clientX - r.left) / r.width, 0, 1) * TOTAL);
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.code === 'Space' || e.code === 'KeyK') { e.preventDefault(); togglePlay(); }
+        else if (e.code === 'ArrowRight') gotoScene(sceneAt(T) + 1);
+        else if (e.code === 'ArrowLeft') gotoScene(sceneAt(T) - 1);
+        else if (e.code === 'KeyM') setSound(!sound);
+        else if (e.code === 'Home') { seek(0); setPlaying(true); }
+    });
+
+    // ==================== 主循环 ====================
+    function frame(now) {
+        if (playing) {
+            if (!last) last = now;
+            // 标签页切到后台时 rAF 会停，dt 钳到 0.1s 就等于自动暂停
+            var dt = Math.min(0.1, (now - last) / 1000);
+            last = now;
+            T += dt;
+            if (T >= TOTAL) { T = TOTAL; setPlaying(false); }
+        }
+        render();
+        requestAnimationFrame(frame);
+    }
+
+    // ==================== 启动 ====================
+    // ?t=12.5 定位到第 12.5 秒；?scene=3 定位到第 4 幕；加 &pause=1 则停在那一帧（截图用）
+    var q = location.search;
+    var mt = /[?&]t=([0-9.]+)/.exec(q);
+    var ms = /[?&]scene=([0-9]+)/.exec(q);
+    if (mt) T = clamp(parseFloat(mt[1]) || 0, 0, TOTAL);
+    else if (ms) T = SCENES[clamp(parseInt(ms[1], 10) || 0, 0, SCENES.length - 1)].start + 0.001;
+    if (/[?&]pause=1/.test(q)) setPlaying(false);
+
+    setPlaying(playing);
+    render();
+    requestAnimationFrame(frame);
 })();
 </script>
 </body>

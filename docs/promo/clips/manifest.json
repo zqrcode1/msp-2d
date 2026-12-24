@@ -1,0 +1,191 @@
+[
+  {
+    "name": "build-1-empty",
+    "file": "build-1-empty.jpg",
+    "parts": 0,
+    "capturedAt": "2026-12-23T16:10:23.628Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "build-2-core",
+    "file": "build-2-core.jpg",
+    "parts": 2,
+    "capturedAt": "2026-12-23T16:10:23.628Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "build-3-mirror",
+    "file": "build-3-mirror.jpg",
+    "parts": 6,
+    "capturedAt": "2026-12-23T16:10:23.628Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "build-4-ready",
+    "file": "build-4-ready.jpg",
+    "parts": 11,
+    "capturedAt": "2026-12-23T16:10:23.628Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "reentry",
+    "file": "reentry.mp4",
+    "mime": "video/mp4;codecs=avc1.42e01e",
+    "bytes": 1752632,
+    "seconds": 8,
+    "state": {
+      "x": -1732047.7765174983,
+      "y": 1884783.0810696303,
+      "vx": -1495.4295674744276,
+      "vy": -2823.5084704226074,
+      "angle": 41.999999082908516,
+      "state": "idle",
+      "landed": false,
+      "alt": 45452.99013854982,
+      "alive": 0,
+      "total": 2,
+      "zoom": 0.9,
+      "timeScale": 0
+    },
+    "capturedAt": "2026-12-24T04:37:13.472Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "reentry-close",
+    "file": "reentry-close.mp4",
+    "mime": "video/mp4;codecs=avc1.42e01e",
+    "bytes": 1675751,
+    "seconds": 5,
+    "state": {
+      "x": -1727914.6838618435,
+      "y": 1892220.9701926045,
+      "vx": -1470.9662827324723,
+      "vy": -2840.292911930725,
+      "angle": 41.9999990829038,
+      "state": "idle",
+      "landed": false,
+      "alt": 47911.06704147346,
+      "alive": 1,
+      "total": 2,
+      "zoom": 2.4,
+      "timeScale": 0
+    },
+    "capturedAt": "2026-12-24T04:37:25.842Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "orbit",
+    "file": "orbit.mp4",
+    "mime": "video/mp4;codecs=avc1.42e01e",
+    "bytes": 5263773,
+    "seconds": 9,
+    "state": {
+      "x": -2030502.4670237696,
+      "y": 1724772.403127255,
+      "vx": -1907.713040470639,
+      "vy": -2247.3386619812854,
+      "angle": 41.99999908290249,
+      "state": "idle",
+      "landed": false,
+      "alt": 147613.89289754583,
+      "alive": 11,
+      "total": 11,
+      "zoom": 0.00016,
+      "timeScale": 3
+    },
+    "capturedAt": "2026-12-24T04:37:44.177Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "staging",
+    "file": "staging.mp4",
+    "mime": "video/mp4;codecs=avc1.42e01e",
+    "bytes": 359264,
+    "seconds": 6,
+    "state": {
+      "x": 1656.4465246024631,
+      "y": -2512015.619357169,
+      "vx": 149.72418403810855,
+      "vy": -42.23640025461577,
+      "angle": 90,
+      "state": "firing",
+      "landed": false,
+      "alt": 1755.088107503485,
+      "alive": 4,
+      "total": 4,
+      "zoom": 2.6,
+      "timeScale": 0
+    },
+    "capturedAt": "2026-12-24T04:40:11.341Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "chute",
+    "file": "chute.mp4",
+    "mime": "video/mp4;codecs=avc1.42e01e",
+    "bytes": 342312,
+    "seconds": 6,
+    "state": {
+      "x": 500,
+      "y": -2515262.228222594,
+      "vx": 4.269601519757692e-15,
+      "vy": 83.08544963364157,
+      "angle": 90,
+      "state": "idle",
+      "landed": false,
+      "alt": 5513.818509318866,
+      "alive": 11,
+      "total": 11,
+      "zoom": 2.5,
+      "timeScale": 0
+    },
+    "capturedAt": "2026-12-24T04:40:24.475Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "launch",
+    "file": "launch.mp4",
+    "mime": "video/mp4;codecs=avc1.42e01e",
+    "bytes": 1339065,
+    "seconds": 8,
+    "state": {
+      "x": -1682085.2967040676,
+      "y": 1869050.3479181363,
+      "vx": -35.86434733903863,
+      "vy": 39.83139086166904,
+      "angle": 312,
+      "state": "firing",
+      "landed": false,
+      "alt": 210.57087922468781,
+      "alive": 11,
+      "total": 11,
+      "zoom": 0.9,
+      "timeScale": 0
+    },
+    "capturedAt": "2026-12-24T04:42:16.170Z",
+    "source": "9fe38b1"
+  },
+  {
+    "name": "crash",
+    "file": "crash.mp4",
+    "mime": "video/mp4;codecs=avc1.42e01e",
+    "bytes": 993108,
+    "seconds": 4.5,
+    "state": {
+      "x": -1683068.728451769,
+      "y": 1870175.1687723761,
+      "vx": -292.41859712620794,
+      "vy": 324.7852849564713,
+      "angle": 6.999999082909369,
+      "state": "idle",
+      "landed": false,
+      "alt": 1703.982495311182,
+      "alive": 0,
+      "total": 11,
+      "zoom": 0.8,
+      "timeScale": 0
+    },
+    "capturedAt": "2026-12-24T04:42:27.836Z",
+    "source": "9fe38b1"
+  }
+]
