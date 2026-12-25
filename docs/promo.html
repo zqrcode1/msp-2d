@@ -258,9 +258,9 @@
         {
             id: 'hook', name: '钩子', dur: 3.4, overlap: 0.25,
             layers: [
-                { type: 'video', src: 'clips/crash.mp4', at: 0, dur: 1.1, from: 0.7, rot: 180 },
-                { type: 'video', src: 'clips/reentry-close.mp4', at: 1.1, dur: 1.1, from: 0.15 },
-                { type: 'video', src: 'clips/launch.mp4', at: 2.2, dur: 1.2, from: 0.3, rot: 180, fadeOut: 0.25 }
+                { type: 'video', src: 'promo/clips/crash.mp4', at: 0, dur: 1.1, from: 0.7, rot: 180 },
+                { type: 'video', src: 'promo/clips/reentry-close.mp4', at: 1.1, dur: 1.1, from: 0.15 },
+                { type: 'video', src: 'promo/clips/launch.mp4', at: 2.2, dur: 1.2, from: 0.3, rot: 180, fadeOut: 0.25 }
             ],
             words: [
                 { at: 0.04, dur: 1.02, ch: '炸', line: '撞狠了，会炸' },
@@ -271,10 +271,10 @@
         {
             id: 'build', name: '建造', dur: 7, overlap: 0.3,
             layers: [
-                { type: 'image', src: 'stills/build-1-empty.jpg', at: 0, dur: 1.9, s0: 1, s1: 1.05 },
-                { type: 'image', src: 'stills/build-2-core.jpg', at: 1.6, dur: 1.9, fadeIn: 0.3, s0: 1, s1: 1.05 },
-                { type: 'image', src: 'stills/build-3-mirror.jpg', at: 3.2, dur: 1.9, fadeIn: 0.3, s0: 1, s1: 1.05 },
-                { type: 'image', src: 'stills/build-4-ready.jpg', at: 4.8, dur: 2.2, fadeIn: 0.3, s0: 1, s1: 1.05, fadeOut: 0.3 }
+                { type: 'image', src: 'promo/stills/build-1-empty.jpg', at: 0, dur: 1.9, s0: 1, s1: 1.05 },
+                { type: 'image', src: 'promo/stills/build-2-core.jpg', at: 1.6, dur: 1.9, fadeIn: 0.3, s0: 1, s1: 1.05 },
+                { type: 'image', src: 'promo/stills/build-3-mirror.jpg', at: 3.2, dur: 1.9, fadeIn: 0.3, s0: 1, s1: 1.05 },
+                { type: 'image', src: 'promo/stills/build-4-ready.jpg', at: 4.8, dur: 2.2, fadeIn: 0.3, s0: 1, s1: 1.05, fadeOut: 0.3 }
             ],
             caps: [{ at: 0.35, dur: 6.3, pos: 'ml', kicker: 'STEP 01 · 建造', title: '从零开始，自己拼' }],
             counter: [
@@ -286,35 +286,35 @@
         },
         {
             id: 'launch', name: '起飞', dur: 6, overlap: 0.3,
-            layers: [{ type: 'video', src: 'clips/launch.mp4', at: 0, dur: 6, from: 0.4, rot: 180, fadeIn: 0.3, fadeOut: 0.3 }],
+            layers: [{ type: 'video', src: 'promo/clips/launch.mp4', at: 0, dur: 6, from: 0.4, rot: 180, fadeIn: 0.3, fadeOut: 0.3 }],
             caps: [{ at: 0.5, dur: 5.1, kicker: 'STEP 02 · 起飞', title: '点火，升空' }]
         },
         {
             id: 'staging', name: '分离', dur: 5, overlap: 0.3,
-            layers: [{ type: 'video', src: 'clips/staging.mp4', at: 0, dur: 5, from: 0.8, fadeIn: 0.3, fadeOut: 0.3 }],
+            layers: [{ type: 'video', src: 'promo/clips/staging.mp4', at: 0, dur: 5, from: 0.8, fadeIn: 0.3, fadeOut: 0.3 }],
             caps: [{ at: 0.6, dur: 4.1, kicker: 'STEP 03 · 分离', title: '一级分离' }]
         },
         {
             id: 'orbit', name: '入轨', dur: 7, overlap: 0.3,
-            layers: [{ type: 'video', src: 'clips/orbit.mp4', at: 0, dur: 7, from: 1.0, fadeIn: 0.3, fadeOut: 0.3 }],
+            layers: [{ type: 'video', src: 'promo/clips/orbit.mp4', at: 0, dur: 7, from: 1.0, fadeIn: 0.3, fadeOut: 0.3 }],
             caps: [{ at: 0.6, dur: 6.0, kicker: 'STEP 04 · 入轨', title: '进入轨道' }]
         },
         {
             id: 'reentry', name: '再入', dur: 6, overlap: 0.3,
             layers: [
-                { type: 'video', src: 'clips/reentry-close.mp4', at: 0, dur: 2.0, from: 0.2, fadeIn: 0.3, fadeOut: 0.4 },
-                { type: 'video', src: 'clips/reentry.mp4', at: 1.6, dur: 4.4, from: 1.2, fadeIn: 0.4, fadeOut: 0.3 }
+                { type: 'video', src: 'promo/clips/reentry-close.mp4', at: 0, dur: 2.0, from: 0.2, fadeIn: 0.3, fadeOut: 0.4 },
+                { type: 'video', src: 'promo/clips/reentry.mp4', at: 1.6, dur: 4.4, from: 1.2, fadeIn: 0.4, fadeOut: 0.3 }
             ],
             caps: [{ at: 0.5, dur: 5.1, kicker: 'STEP 05 · 再入', title: '再入大气层' }]
         },
         {
             id: 'chute', name: '降落', dur: 5, overlap: 0.3,
-            layers: [{ type: 'video', src: 'clips/chute.mp4', at: 0, dur: 5, from: 0.5, fadeIn: 0.3, fadeOut: 0.3 }],
+            layers: [{ type: 'video', src: 'promo/clips/chute.mp4', at: 0, dur: 5, from: 0.5, fadeIn: 0.3, fadeOut: 0.3 }],
             caps: [{ at: 0.6, dur: 4.1, kicker: 'STEP 06 · 降落', title: '开伞，平安落地' }]
         },
         {
             id: 'feat', name: '特性', dur: 5.8, overlap: 0.3,
-            layers: [{ type: 'image', src: 'stills/menu.jpg', at: 0, dur: 5.8, fadeIn: 0.3, fadeOut: 0.3, blur: 5, dim: 0.45 }],
+            layers: [{ type: 'image', src: 'promo/stills/menu.jpg', at: 0, dur: 5.8, fadeIn: 0.3, fadeOut: 0.3, blur: 5, dim: 0.45 }],
             feats: [
                 ['造船厂', '模块化拼装，自由设计'],
                 ['真实引力', '反平方重力，绕轨靠速度'],
@@ -329,7 +329,7 @@
         },
         {
             id: 'cta', name: '结尾', dur: 5.4, overlap: 0,
-            layers: [{ type: 'video', src: 'clips/orbit.mp4', at: 0, dur: 5.4, from: 2.5, fadeIn: 0.4, dim: 0.42 }],
+            layers: [{ type: 'video', src: 'promo/clips/orbit.mp4', at: 0, dur: 5.4, from: 2.5, fadeIn: 0.4, dim: 0.42 }],
             cta: true
         }
     ];

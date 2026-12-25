@@ -4,6 +4,9 @@
 //       直接对真实物理/损毁/换船逻辑做断言。零依赖，node >= 18 即可。
 
 import { installBrowserStubs } from './headless.mjs';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
 
 const env = installBrowserStubs();
 const t = (await import('../../js/main.js')).__test;
@@ -1542,6 +1545,21 @@ test('[碰撞] 两艘都停在地上的飞船也会互相碰撞（不再跳过 l
     assert(d1 > d0, '重叠的两艘 landed 船应被推开（' + d0.toFixed(1) + ' → ' + d1.toFixed(1) + '）');
 
     resetToGround();
+});
+
+test('[守卫] 渲染源码的 ctx.save/restore 数量平衡（多余 restore 会掏空状态栈）', () => {
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const files = ['js/main.js', 'js/render/worldLayer.js', 'js/render/planet.js', 'js/render/shipRender.js'];
+    for (const f of files) {
+        const src = readFileSync(join(root, f), 'utf8');
+        const saves = (src.match(/(c|ctx|getCtx\(\))\.save\(\)/g) || []).length;
+        const restores = (src.match(/(c|ctx|getCtx\(\))\.restore\(\)/g) || []).length;
+        // 允许 restore 比 save 多（提前 return 的分支：比如 planet.js 的「贴图没到」
+        // 分支里 restore 后 return，正常路径末尾还有一个 restore）。
+        // 但绝不能「restore 少于 save」—— 那样状态栈会漏到下一帧。
+        assert(restores >= saves,
+               f + ': save=' + saves + ' restore=' + restores + ' —— restore 不能少于 save');
+    }
 });
 
 console.log(`结果：${passed} 通过，${failed} 失败`);

@@ -116,8 +116,6 @@ export function makeWorldLayer(deps) {
     }
     getCtx().restore();
 
-    getCtx().restore();
-
     // 星球屏幕外箭头
     const screenX = (planet.x - camera.x) * camera.zoom + getCanvasW() / 2;
     const screenY = (planet.y - camera.y) * camera.zoom + getCanvasH() / 2;
