@@ -1,9 +1,9 @@
 {
-  "version": "1.0.0",
-  "released": "2026-12-14",
+  "version": "0.0.1",
+  "released": "2026-12-21",
   "zip": "https://zqrcode1.github.io/msp-2d/msp2d.zip",
   "patch": "",
-  "patchFrom": "1.0.0",
-  "notes": "新增：右键点击单个零件 —— 只开关这一台发动机 / 这一把降落伞。另：修复游戏内版本号一直显示 1.0.0 的问题（GAME_VERSION 与 version.json 不同步）。",
+  "patchFrom": "0.0.1",
+  "notes": "首个公开版本 0.0.1：造船厂 / 真实引力 / 再入 / 分级 / 降落伞 / 观察站 / 协同 / 成就。新增：视角切换（星球 / 飞船）、猫成员 XiangCao、出舱（EVA）、新的降落伞贴图、卡通星球、零件菜单（右键/左键点零件）。",
   "minSupported": "0.0.0"
 }
