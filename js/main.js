@@ -29,6 +29,8 @@ import { makeHud } from './game/hud.js';
 import { makeStep } from './game/step.js';
 import { makeSave } from './game/save.js';
 import { makeCats, CAT_MEMBERS } from './game/cats.js';
+import { makeEva } from './game/eva.js';
+import { drawCat } from './render/catRender.js';
 import { makeWorldLayer } from './render/worldLayer.js';
 import { makeStationPlace } from './world/stationPlace.js';
 import { makeLaunch } from './world/launch.js';
@@ -48,6 +50,18 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
         // ==================== 喵星航天局 · 猫成员 ====================
         // 成员名单 + 事件台词（见 game/cats.js）
         const _cats = makeCats({
+            toastPush: (o) => toastQueue.push(o),
+        });
+
+        // ==================== 出舱（EVA）：香草飘出飞船 ====================
+        // 香草（白猫局长）可以穿着宇航服出舱漂浮。
+        // 注意：rocket / planet / gravityAt 都在下面定义 —— 这里用箭头函数
+        // 延迟到运行时才取（那时变量已初始化）。
+        const _eva = makeEva({
+            // rocket/planet 在下面才定义 —— 用 getter 延迟读取（避免 TDZ）
+            getRocket: () => rocket,
+            gravityAt: (x, y) => gravityAt(x, y),
+            getPlanet: () => planet,
             toastPush: (o) => toastQueue.push(o),
         });
 
@@ -601,6 +615,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             activateVessel: (id) => activateVessel(id),
             toggleBgm: () => toggleBgm(),
             toggleAchievementPanel: () => toggleAchievementPanel(),
+            toggleEva: () => _eva.toggle(),   // 香草出舱 / 回舱
             setFuelRatio: (r) => setFuelRatio(r),
             drainFuel: (dt) => drainFuel(dt),
             repackChuteIfLanded: () => repackChuteIfLanded(),
@@ -1117,6 +1132,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             ['t-zoom-in', 'BracketRight'], ['t-zoom-out', 'BracketLeft'],
             ['t-fuel', 'Equal'], ['t-dump', 'Minus'], ['t-vessel', 'KeyV'],
             ['t-sep', 'Space'],
+            ['t-eva', 'KeyF'],      // 香草出舱 / 回舱
         ];
 
         touchButtons.forEach((pair) => {
@@ -1729,6 +1745,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                         snapInterp();    // prev ← 本帧步进前的状态
                         while (accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
                             physicsStep(FIXED_DT);
+                            // 香草出舱时也跟着走物理（引力 + 喷气背包）
+                            _eva.step(FIXED_DT, keys);
                             accumulator -= FIXED_DT;
                             steps++;
                         }
@@ -1850,6 +1868,17 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             drawStation(ctx);
 
             drawWorldLayer2(rr, SPEC);
+
+            // ---- 香草（出舱时）：穿宇航服的白猫 ----
+            // 在世界坐标里画（已经 translate 到 -camera.x），和飞船同一套。
+            if (_eva.eva.active) {
+                ctx.save();
+                ctx.translate(_eva.eva.x, _eva.eva.y);
+                ctx.rotate((_eva.eva.angle - 90) * Math.PI / 180);
+                drawCat(ctx, _eva.eva.angle, _eva.eva.t);
+                ctx.restore();
+            }
+
             const _fh = updateFlightHud(hud);
             const statusText = _fh.statusText, speed = _fh.speed, surfaceDist = _fh.surfaceDist;
             // ==== 本局任务自动存档（每秒一次；观战端不存，免得用别人的画面覆盖自己的局）====
@@ -2210,6 +2239,9 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             // 喵星航天局 · 猫成员
             CAT_MEMBERS,
             _cats,
+            // 出舱（EVA）
+            get eva() { return _eva.eva; },
+            toggleEva: () => _eva.toggle(),
             // 测试用：菜单开合与 paused 一并归零，防用例间泄漏（模块级 isOpen 粘滞）
             resetPauseState() { paused = false; setPauseMenuOpen(false); },
             shipInfo, shipMass, thrustAccel, shipSpec, gravityAt, atmosphereDensity,

@@ -1579,6 +1579,31 @@ test('[猫成员] 喵星航天局成员名单 + 事件台词', () => {
     assert(again === false, '同一事件不应无限重复说话');
 });
 
+test('[出舱] 香草出舱 / 漂浮 / 回舱', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: 'EVA测试', parts: [
+        { id: 'v0', type: 'capsule', x: 0, y: 0 },
+    ]});
+    env.pumpFrames(2);
+
+    assert(t.eva.active === false, '一开始没出舱');
+    const r1 = t.toggleEva();
+    assert(r1 === true && t.eva.active === true, '出舱应该成功');
+    // 在飞船旁边（14px 左右）
+    const d0 = Math.hypot(t.eva.x - t.rocket.x, t.eva.y - t.rocket.y);
+    assert(d0 > 5 && d0 < 30, '出舱位置应在飞船旁边，实际 ' + d0.toFixed(1));
+
+    // 飘一会儿：位置在变（受引力）
+    env.pumpFrames(10);
+    assert(Number.isFinite(t.eva.x) && Number.isFinite(t.eva.y), '香草位置不能是 NaN');
+
+    // 回舱
+    const r2 = t.toggleEva();
+    assert(r2 === true && t.eva.active === false, '回舱应该成功');
+
+    resetToGround();
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');

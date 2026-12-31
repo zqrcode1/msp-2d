@@ -24,6 +24,7 @@ export function makeInput(deps) {
         toggleChute, hasChute, activateNextStage, splitVessel,
         cycleVessel, activateVessel,
         toggleBgm, toggleAchievementPanel,
+        toggleEva,   // 香草出舱 / 回舱
         setFuelRatio, drainFuel, repackChuteIfLanded,
         isSpectator,
         // —— UI
@@ -35,7 +36,7 @@ export function makeInput(deps) {
     } = deps;
 
 function spectatorAllows(code) {
-    return code === 'KeyM' || code === 'KeyC' || code === 'KeyT' || code === 'KeyS' || code === 'KeyL';
+    return code === 'KeyM' || code === 'KeyC' || code === 'KeyT' || code === 'KeyS' || code === 'KeyL' || code === 'KeyF';
 }
 
 function onKeyDown(e) {
@@ -68,6 +69,7 @@ function onKeyDown(e) {
     if (e.code === 'Period') { cycleTimeScale(1); return; }
     if (e.code === 'KeyT') { toggleTouchPanel(); return; }
     if (e.code === 'KeyV') cycleVessel();
+    if (e.code === 'KeyF') { if (toggleEva) toggleEva(); return; }   // 香草出舱 / 回舱
     if (e.code === 'Space') {
         e.preventDefault();   // 防止空格滚动页面
         activateNextStage();
