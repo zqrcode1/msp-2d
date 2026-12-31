@@ -1565,7 +1565,8 @@ test('[守卫] 渲染源码的 ctx.save/restore 数量平衡（多余 restore �
 test('[猫成员] 喵星航天局成员名单 + 事件台词', () => {
     // 成员名单
     assert(Array.isArray(t.CAT_MEMBERS), 'CAT_MEMBERS 应该是数组');
-    assert(t.CAT_MEMBERS.length >= 5, '应该有至少 5 只猫');
+    assert(t.CAT_MEMBERS.length === 1, '成员只有一只猫（XiangCao）');
+    assert(t.CAT_MEMBERS[0].name === 'XiangCao', '那只猫叫 XiangCao');
     for (const c of t.CAT_MEMBERS) {
         assert(c.name && c.breed && c.role, '每只猫都要有 name/breed/role');
     }
