@@ -61,6 +61,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             // rocket/planet 在下面才定义 —— 用 getter 延迟读取（避免 TDZ）
             getRocket: () => rocket,
             gravityAt: (x, y) => gravityAt(x, y),
+            groundRadiusAt: (x, y) => groundRadiusAtWorld(x, y),   // 撞星球用
             getPlanet: () => planet,
             toastPush: (o) => toastQueue.push(o),
         });
@@ -727,6 +728,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             aliveChutes: () => aliveChutes(),
             checkAchievements: (dt) => checkAchievements(dt, _achCtx),
             onOrbit: () => _catsCheckOrbit(),
+            getEvaActive: () => _eva.eva.active,   // 猫出舱时方向键归猫
             onCrash: () => _cats.say('crash'),
             isSpectator: () => isSpectator(),
             lowestCollisionPoint: (a) => lowestCollisionPoint(a),

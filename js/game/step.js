@@ -61,6 +61,7 @@ export function makeStep(deps) {
         setLastComFuel,
         checkAchievements,
         onOrbit,   // 绕行一圈时回调（猫成员点评用）
+        getEvaActive,   // 香草出舱了吗（出舱时方向键归猫，飞船不吃输入）
         onCrash,   // 飞船全毁时回调（猫成员点评用）
         shipInfo,
         toastPush, getChuteMinDensity,
@@ -95,8 +96,9 @@ function physicsStep(dt) {
     }
 
     // 旋转放在最前面：停在地上也能先转好方向，再点火起飞
-    if (shipAlive && getKeys().left) rocket.angle -= ROTATE_SPEED * inputDt;
-    if (shipAlive && getKeys().right) rocket.angle += ROTATE_SPEED * inputDt;
+    const _evaOn = typeof getEvaActive === 'function' && getEvaActive();
+    if (shipAlive && !_evaOn && getKeys().left) rocket.angle -= ROTATE_SPEED * inputDt;
+    if (shipAlive && !_evaOn && getKeys().right) rocket.angle += ROTATE_SPEED * inputDt;
     rocket.angle = ((rocket.angle % 360) + 360) % 360;
 
     // 缩放：按住 [ / ] 持续缩放（和滚轮、双指捏合同一个 zoomBy）
@@ -108,8 +110,8 @@ function physicsStep(dt) {
 
     // 节流阀：按住 ↑/↓ 调油门，按住 Shift 变成微调
     const rate = getKeys().fine ? THROTTLE_FINE_RATE : THROTTLE_RATE;
-    if (shipAlive && getKeys().throttleUp) rocket.throttle = Math.min(1, rocket.throttle + rate * inputDt);
-    if (shipAlive && getKeys().throttleDown) rocket.throttle = Math.max(0, rocket.throttle - rate * inputDt);
+    if (shipAlive && !_evaOn && getKeys().throttleUp) rocket.throttle = Math.min(1, rocket.throttle + rate * inputDt);
+    if (shipAlive && !_evaOn && getKeys().throttleDown) rocket.throttle = Math.max(0, rocket.throttle - rate * inputDt);
     if (shipAlive && getKeys().fine && (getKeys().throttleUp || getKeys().throttleDown)) unlock('fine_tune');
 
     // 加油 / 卸油：只能停在星球上的时候做（在空中按只会提醒你）

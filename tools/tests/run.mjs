@@ -1604,6 +1604,39 @@ test('[出舱] 香草出舱 / 漂浮 / 回舱', () => {
     resetToGround();
 });
 
+test('[出舱] 方向键控制香草（飞船不吃输入）+ 撞星球有碰撞', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: 'EVA控制', parts: [
+        { id: 'w0', type: 'capsule', x: 0, y: 0 },
+    ]});
+    env.pumpFrames(2);
+    t.toggleEva();
+    assert(t.eva.active === true, '出舱');
+
+    // 按 D → 猫被推（vx 变大）
+    const vx0 = t.eva.vx;
+    t.onKeyDown({ code: 'KeyD', repeat: false, preventDefault() {} });
+    env.pumpFrames(5);
+    const vx1 = t.eva.vx;
+    assert(vx1 > vx0, '按 D 应该推动香草（vx ' + vx0.toFixed(2) + ' -> ' + vx1.toFixed(2) + '）');
+
+    // 飞船角度不该变（方向键归猫了）
+    const a0 = t.rocket.angle;
+    env.pumpFrames(5);
+    assert(Math.abs(t.rocket.angle - a0) < 0.01, '飞船角度不应该被方向键带动');
+
+    t.onKeyUp && t.onKeyUp({ code: 'KeyD' });
+    t.keys.right = false;
+
+    // 撞星球：香草不该穿进地表
+    env.pumpFrames(60);
+    const g = t.groundRadiusAtWorld(t.eva.x, t.eva.y);
+    const d = Math.hypot(t.eva.x - t.planet.x, t.eva.y - t.planet.y);
+    assert(d >= g, '香草不该穿进星球（dist ' + d.toFixed(1) + ' 地表 ' + g.toFixed(1) + '）');
+
+    resetToGround();
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');
