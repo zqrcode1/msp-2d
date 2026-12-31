@@ -1562,6 +1562,22 @@ test('[守卫] 渲染源码的 ctx.save/restore 数量平衡（多余 restore �
     }
 });
 
+test('[猫成员] 喵星航天局成员名单 + 事件台词', () => {
+    // 成员名单
+    assert(Array.isArray(t.CAT_MEMBERS), 'CAT_MEMBERS 应该是数组');
+    assert(t.CAT_MEMBERS.length >= 5, '应该有至少 5 只猫');
+    for (const c of t.CAT_MEMBERS) {
+        assert(c.name && c.breed && c.role, '每只猫都要有 name/breed/role');
+    }
+    // 说话（用没被前面的用例说过的事件）
+    assert(typeof t._cats.say === 'function', '_cats.say 应该是函数');
+    const r1 = t._cats.say('orbit');
+    assert(r1 === true, 'orbit 事件应该能说话');
+    // 重复说话会被限制
+    const again = t._cats.say('orbit');
+    assert(again === false, '同一事件不应无限重复说话');
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');

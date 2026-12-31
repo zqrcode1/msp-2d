@@ -28,6 +28,7 @@ import { makeInput } from './game/input.js';
 import { makeHud } from './game/hud.js';
 import { makeStep } from './game/step.js';
 import { makeSave } from './game/save.js';
+import { makeCats, CAT_MEMBERS } from './game/cats.js';
 import { makeWorldLayer } from './render/worldLayer.js';
 import { makeStationPlace } from './world/stationPlace.js';
 import { makeLaunch } from './world/launch.js';
@@ -43,6 +44,25 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
 
         const canvas = document.getElementById('game');
         const ctx = canvas.getContext('2d');
+
+        // ==================== 喵星航天局 · 猫成员 ====================
+        // 成员名单 + 事件台词（见 game/cats.js）
+        const _cats = makeCats({
+            toastPush: (o) => toastQueue.push(o),
+        });
+
+        // 绕行圈数变化 → 让猫成员点评一次
+        // 注意：stats 在下面才定义 —— 这里只装回调，运行时（step 循环）才读 stats
+        let _lastOrbitCount = 0;
+        let _getStatsFn = null;   // 等 stats 定义后由下面赋值
+        function _catsCheckOrbit() {
+            if (!_getStatsFn) return;
+            const n = (_getStatsFn().orbits) || 0;
+            if (n > _lastOrbitCount) {
+                _lastOrbitCount = n;
+                _cats.say('orbit');
+            }
+        }
 
         // ==================== 画布自适应 ====================
         // 画布铺满窗口，宇宙才有足够的显示面积。
@@ -691,6 +711,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                     setLastComFuel: (v) => { lastComFuel = v; },
             aliveChutes: () => aliveChutes(),
             checkAchievements: (dt) => checkAchievements(dt, _achCtx),
+            onOrbit: () => _catsCheckOrbit(),
+            onCrash: () => _cats.say('crash'),
             isSpectator: () => isSpectator(),
             lowestCollisionPoint: (a) => lowestCollisionPoint(a),
             repackChuteIfLanded: () => repackChuteIfLanded(),
@@ -862,6 +884,8 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             escaped: false, dumpedFuel: 0,
             launchX: 0, launchY: 0
         };
+        _getStatsFn = () => stats;   // 猫成员（_catsCheckOrbit）读圈数用
+
 
         // 每个物理步都会检查一遍
 
@@ -1213,6 +1237,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             }
             rocket.state = 'firing';      // 点火；停在星球上按就是重新起飞
             rocket.landed = false;
+            _cats.say('launch');          // 喵星航天局：起飞时的成员点评
         }
 
         // 【零件菜单】切换「这一台」发动机的开关。
@@ -1308,7 +1333,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 // 显示「在不在出力」的状态：整船点火中 + 这台没被关 = 熄火按钮
                 const on = engineActive(part);
                 html += '<div class="menu-item" data-act="engine-toggle">'
-                    + '<span class="mi-icon">' + (on ? '🔥' : '⭕') + '</span>'
+                    + '<span class="mi-icon">' + (on ? '●' : '○') + '</span>'
                     + (on ? '熄火' : '点火')
                     + '</div>';
                 html += '<div class="menu-hint">'
@@ -1320,7 +1345,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 html += '<div class="menu-item" data-act="decoupler-sep"'
                     + (used ? ' style="opacity:.45;pointer-events:none"' : '')
                     + '>'
-                    + '<span class="mi-icon">' + (used ? '✅' : '✂️') + '</span>'
+                    + '<span class="mi-icon">' + (used ? '已' : '分') + '</span>'
                     + (used ? '已分离' : '分离')
                     + '</div>';
                 html += '<div class="menu-hint">'
@@ -1330,7 +1355,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 const st = dead ? 'cut' : chuteStateOf(part.id);
                 const label = st === 'open' ? '切断' : (st === 'packed' ? '展开' : '重新包好');
                 html += '<div class="menu-item" data-act="chute-toggle">'
-                    + '<span class="mi-icon">' + (st === 'open' ? '✂️' : '🪂') + '</span>'
+                    + '<span class="mi-icon">' + (st === 'open' ? '×' : '○') + '</span>'
                     + label
                     + '</div>';
                 html += '<div class="menu-hint">'
@@ -1380,6 +1405,20 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             if (!part) return;
             openPartMenu(part, chip);
         });
+
+        // 【零件条 hover 高亮】鼠标停在零件条的某个零件上 → 船体上对应零件描边
+        if (partsBarEl) {
+            partsBarEl.addEventListener('mouseover', (ev) => {
+                const chip = ev.target.closest && ev.target.closest('.p');
+                if (!chip) return;
+                highlightPartId = chip.getAttribute('data-part-id');
+            });
+            partsBarEl.addEventListener('mouseout', (ev) => {
+                const chip = ev.target.closest && ev.target.closest('.p');
+                if (!chip) return;
+                highlightPartId = null;
+            });
+        }
 
         // 点别处 / 按 Esc 关菜单
         document.addEventListener('click', (ev) => {
@@ -1564,6 +1603,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                     desc: '右键再点一次可以切断这一把',
                 });
                 unlock('chute_open');
+                _cats.say('chute');      // 喵星航天局：开伞点评
                 return true;
             }
             // cut
@@ -1860,6 +1900,16 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             alert(msg);
         }
 
+        // 【喵星航天局 · 猫成员】暂停菜单里点「猫成员」弹出名单
+        function showCatMembers() {
+            let msg = '喵星航天局 · 猫成员\n\n';
+            for (const c of CAT_MEMBERS) {
+                msg += '· ' + c.name + '（' + c.role + '）· ' + c.breed + '\n';
+                msg += '    「' + c.catch + '」\n';
+            }
+            alert(msg);
+        }
+
         // 游戏主循环启动 + 和服务器建立协同
         // 把星球参数告诉地形模块（它需要知道球心在哪、基础半径多大）
         bindPlanet(planet.x, planet.y, planet.radius);
@@ -2094,6 +2144,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             load: loadGame,
             restart: respawnOnGround,
             achievements: toggleAchievementPanel,
+            members: showCatMembers,   // 喵星航天局 · 猫成员名单
             music: toggleBgm,
             coop: showCoopInfo,
             touch: toggleTouchPanel,
@@ -2107,6 +2158,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             saveGame, loadGame, toggleAchievementPanel, toggleBgm, showCoopInfo, toggleTouchPanel,
             togglePauseMenu,
             toggleViewMode,
+            showCatMembers,
         });
 
         // ==================== 测试钩子 ====================
@@ -2141,6 +2193,9 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             get viewMode() { return viewMode; },
             set viewMode(v) { viewMode = v; },
             toggleViewMode,
+            // 喵星航天局 · 猫成员
+            CAT_MEMBERS,
+            _cats,
             // 测试用：菜单开合与 paused 一并归零，防用例间泄漏（模块级 isOpen 粘滞）
             resetPauseState() { paused = false; setPauseMenuOpen(false); },
             shipInfo, shipMass, thrustAccel, shipSpec, gravityAt, atmosphereDensity,

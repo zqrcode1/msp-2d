@@ -16,6 +16,7 @@ const ITEMS = [
     { key: 'load',         label: '读档',       kbd: 'L' },
     { key: 'restart',      label: '重新起飞',   kbd: 'R' },
     { key: 'achievements', label: '成就',       kbd: 'C' },
+    { key: 'members',      label: '猫成员' },
     { key: 'music',        label: '音乐',       kbd: 'M' },
     { key: 'coop',         label: '协同信息' },
     { key: 'touch',        label: '触控面板',   kbd: 'T' },

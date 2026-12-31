@@ -243,7 +243,7 @@ function atmoStatusText() {
     const pct = d * 100;
     const altKm = (alt * DIST_M_PER_PX / 1000);
 
-    if (d <= 0.0005) return '真空（无阻力）🌌';
+    if (d <= 0.0005) return '真空（无阻力）';
 
     // 按密度给个直观的描述
     let label;

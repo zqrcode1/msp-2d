@@ -175,7 +175,7 @@ export function makeWorldLayer(deps) {
     // 判定容差按 vCirc 的比例给（15%），这样高低轨道都好用；
     // 固定 15 px/s 在低轨时比 vCirc 本身还大，等于永远显示「差不多是圆轨道」。
     const vTol = Math.max(0.5, vCirc * 0.15);
-    if (speedNum > vEsc) orbitHint = '  ⚠️ 超过逃逸速度，要飞走了！';
+    if (speedNum > vEsc) orbitHint = '  超过逃逸速度，要飞走了！';
     else if (Math.abs(speedNum - vCirc) < vTol) orbitHint = '  ← 差不多是圆轨道了！';
     let statusText = rocket.landed ? '已着陆（按 E 起飞）' : '关机';
     if (rocket.state === 'firing') statusText = '点火中';
@@ -221,7 +221,7 @@ export function makeWorldLayer(deps) {
     if (rocket.landed) {
         orbitLine = '轨道: 停在地面上';
     } else if (energy >= 0) {
-        orbitLine = '轨道: 已逃逸，要飞出引力范围了 ⚠️';
+        orbitLine = '轨道: 已逃逸，要飞出引力范围了';
     } else {
         const hAng = dx * rocket.vy - dy * rocket.vx;   // 角动量
         const a = -MU / (2 * energy);                   // 轨道半长轴

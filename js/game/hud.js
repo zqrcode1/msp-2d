@@ -143,7 +143,7 @@ function heatLine() {
     if (!h || h.temp < AMBIENT_TEMP + 30) return '';
     const pct = Math.round(h.temp / h.limit * 100);
     const t = PART_TYPES[h.part.type];
-    return `  🔥 ${t ? t.name : '部件'} ${Math.round(h.temp)}°C / ${h.limit}°C（${pct}%）`;
+    return `  ${t ? t.name : '部件'} ${Math.round(h.temp)}°C / ${h.limit}°C（${pct}%）`;
 }
 
 function chuteHudLine() {

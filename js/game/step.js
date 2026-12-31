@@ -60,6 +60,8 @@ export function makeStep(deps) {
         setImpactCooldown,
         setLastComFuel,
         checkAchievements,
+        onOrbit,   // 绕行一圈时回调（猫成员点评用）
+        onCrash,   // 飞船全毁时回调（猫成员点评用）
         shipInfo,
         toastPush, getChuteMinDensity,
         getChuteArea,
@@ -88,6 +90,7 @@ function physicsStep(dt) {
                 name: '航天器已完全损毁',
                 desc: '按 R 修复飞船重新开始',
             });
+            if (typeof onCrash === 'function') { try { onCrash(); } catch (e) {} }
         }
     }
 
@@ -449,6 +452,11 @@ function physicsStep(dt) {
 
     // 成就检查（横幅计时已移到渲染循环：用真实时间，不受时间倍率影响）
     checkAchievements(dt);
+
+    // 【猫成员】绕行一圈时让成员点评（detectOrbit 由 main.js 注入）
+    if (typeof onOrbit === 'function') {
+        try { onOrbit(); } catch (e) {}
+    }
 }
     return { physicsStep };
 }

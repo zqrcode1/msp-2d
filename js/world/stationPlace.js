@@ -28,8 +28,8 @@ function placeStationNear(pl, shipX, shipY, shipAngle) {
     //   把机头顺时针转 90°：右 = (-机头.y, 机头.x) = (sin(angle), -cos(angle))
     //
     //   验证 angle=90（竖直向上）：
-    //     机头 = (-cos90, -sin90) = (0, -1)  屏幕上方 ✅
-    //     右   = ( sin90, -cos90) = (1,  0)  屏幕右方 ✅
+    //     机头 = (-cos90, -sin90) = (0, -1)  屏幕上方
+    //     右   = ( sin90, -cos90) = (1,  0)  屏幕右方
     const rx = Math.sin(rad), ry = -Math.cos(rad);
 
     const ST_W = 88;
@@ -71,7 +71,7 @@ function placeStationNear(pl, shipX, shipY, shipAngle) {
     // 【怎么求坡面切线】
     //   取站底左右两点（相距 ST_W），各自查地表半径，
     //   两点的高度差就是坡度。
-    //   ⚠️ 之前踩过坑：用 88*0.42 = 37 px 采样时，
+    //   之前踩过坑：用 88*0.42 = 37 px 采样时，
     //   两点投影到球面后几乎重合（37/2500000 弧度太小），
     //   切线算出来是 (0,0)，法线退化成随机方向。
     //   这次用「高度差 / 水平距离」直接算斜率，不用投影——
@@ -113,7 +113,7 @@ function placeStationNear(pl, shipX, shipY, shipAngle) {
     //   angle=90  -> 上 = (0, -1)  朝上
     //   angle=180 -> 上 = (1, 0)   朝右
     //   angle=270 -> 上 = (0, 1)   朝下
-    // 反推：(0,-1) -> atan2(0,1)+90 = 0+90 = 90 ✅
+    // 反推：(0,-1) -> atan2(0,1)+90 = 0+90 = 90
     const deg = Math.atan2(nx, -ny) * 180 / Math.PI + 90;
 
     const st = getStation();
