@@ -1900,14 +1900,28 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             alert(msg);
         }
 
-        // 【喵星航天局 · 猫成员】暂停菜单里点「猫成员」弹出名单
+        // 【喵星航天局 · 猫成员】右上角「成员」按钮 / 暂停菜单「猫成员」→ 开关面板
+        let memberPanelOpen = false;
         function showCatMembers() {
-            let msg = '喵星航天局 · 猫成员\n\n';
-            for (const c of CAT_MEMBERS) {
-                msg += '· ' + c.name + '（' + c.role + '）· ' + c.breed + '\n';
-                msg += '    「' + c.catch + '」\n';
+            const el = document.getElementById('member-panel');
+            if (!el) return;
+            if (memberPanelOpen) {
+                el.classList.remove('open');
+                memberPanelOpen = false;
+                return;
             }
-            alert(msg);
+            let html = '<div class="mem-head">喵 星 航 天 局  ·  猫 成 员</div>';
+            for (const c of CAT_MEMBERS) {
+                html += '<div class="mem-row">'
+                    + '<span class="mem-name">' + c.name + '</span>'
+                    + '<span class="mem-role">' + c.role + '</span>'
+                    + '<span class="mem-breed">' + c.breed + '</span>'
+                    + '<span class="mem-catch">' + c.catch + '</span>'
+                    + '</div>';
+            }
+            el.innerHTML = html;
+            el.classList.add('open');
+            memberPanelOpen = true;
         }
 
         // 游戏主循环启动 + 和服务器建立协同
