@@ -62,7 +62,7 @@ export function makeEva(deps) {
             toastPush({
                 title: '出 舱',
                 name: '香草出舱了',
-                desc: '白猫局长穿着宇航服飘在太空里 —— 方向键控制它，再按 F 回舱',
+                desc: 'A/D 左右推、↑/↓ 上下推 —— 相机跟着它。回舱：零件条点控制舱 → 回舱',
             });
             return true;
         }

@@ -1673,6 +1673,32 @@ test('[出舱] 只有有指令舱才能出舱 + 指令舱菜单有「出舱」�
     resetToGround();
 });
 
+test('[出舱] 出舱后相机跟着香草（已出舱的航天员视角）+ 方向键上下也有效', () => {
+    resetToGround();
+    t.setShipDef({ version: 1, name: 'EVA视角', parts: [
+        { id: 's0', type: 'capsule', x: 0, y: 0 },
+    ]});
+    env.pumpFrames(2);
+    if (t.eva.active) t.toggleEva();   // 确保回舱
+
+    t.toggleEva();
+    env.pumpFrames(3);
+    // 相机应该盯着香草（不是飞船）
+    const dCam = Math.hypot(t.camera.x - t.eva.x, t.camera.y - t.eva.y);
+    assert(dCam < 1, '相机应该跟着香草，实际差 ' + dCam.toFixed(2));
+
+    // ↑ 应该让香草的 vy 变小（向上推）
+    const vy0 = t.eva.vy;
+    t.onKeyDown({ code: 'ArrowUp', repeat: false, preventDefault() {} });
+    env.pumpFrames(5);
+    const vy1 = t.eva.vy;
+    assert(vy1 < vy0, '按 ↑ 应该让香草往上飘（vy ' + vy0.toFixed(2) + ' -> ' + vy1.toFixed(2) + '）');
+    t.keys.throttleUp = false;
+
+    if (t.eva.active) t.toggleEva();
+    resetToGround();
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');

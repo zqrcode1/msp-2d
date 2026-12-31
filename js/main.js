@@ -1806,8 +1806,14 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             // 硬锁原因：任何平滑系数的滞后都与速度成正比（见 4243a2a），
             // 而连续性现在由渲染插值保证 —— 两件事各司其职。
             const rr = rocketRenderPos();
-            camera.x = rr.x;
-            camera.y = rr.y;
+            // 【出舱视角】香草出舱后，相机跟着香草（已出舱的航天员视角）
+            if (_eva.eva.active) {
+                camera.x = _eva.eva.x;
+                camera.y = _eva.eva.y;
+            } else {
+                camera.x = rr.x;
+                camera.y = rr.y;
+            }
 
             // ---- 天空色 + 星空（背景层，画在世界之前）----
             // 【注意】背景要在旋转之前画 —— 旋转之后坐标系是斜的，
