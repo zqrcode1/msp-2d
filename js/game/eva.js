@@ -22,6 +22,7 @@ export function makeEva(deps) {
     const {
         getRocket, getPlanet,
         gravityAt, groundRadiusAt,
+        hasCapsule,     // 有指令舱才能出舱
         toastPush,
     } = deps;
 
@@ -39,7 +40,15 @@ export function makeEva(deps) {
 
     function toggle() {
         if (!eva.active) {
-            // ---- 出舱 ----
+            // ---- 出舱：必须有指令舱（航天员在指令舱里）----
+            if (typeof hasCapsule === 'function' && !hasCapsule()) {
+                toastPush({
+                    title: '不 能 出 舱',
+                    name: '没有指令舱',
+                    desc: '指令舱没了（损毁/分离），航天员出不来',
+                });
+                return false;
+            }
             const rk = getRocket();
             const a = (rk.angle - 90) * Math.PI / 180;
             const rx = Math.cos(a), ry = Math.sin(a);   // 飞船「右」

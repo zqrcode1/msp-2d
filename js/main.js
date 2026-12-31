@@ -62,6 +62,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             getRocket: () => rocket,
             gravityAt: (x, y) => gravityAt(x, y),
             groundRadiusAt: (x, y) => groundRadiusAtWorld(x, y),   // 撞星球用
+            hasCapsule: () => hasWorkingCapsule(),   // 有指令舱才能出舱
             getPlanet: () => planet,
             toastPush: (o) => toastQueue.push(o),
         });
@@ -1134,7 +1135,6 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             ['t-zoom-in', 'BracketRight'], ['t-zoom-out', 'BracketLeft'],
             ['t-fuel', 'Equal'], ['t-dump', 'Minus'], ['t-vessel', 'KeyV'],
             ['t-sep', 'Space'],
-            ['t-eva', 'KeyF'],      // 香草出舱 / 回舱
         ];
 
         touchButtons.forEach((pair) => {
@@ -1159,6 +1159,25 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             btn.addEventListener('pointerleave', release);
             btn.addEventListener('contextmenu', (ev) => { if (ev.preventDefault) ev.preventDefault(); });
         });
+
+        // 出舱按钮：直接调 toggle（不再模拟按键）
+        {
+            const evaBtn = document.getElementById('t-eva');
+            if (evaBtn && evaBtn.addEventListener) {
+                evaBtn.addEventListener('pointerdown', (ev) => {
+                    if (ev && ev.preventDefault) ev.preventDefault();
+                    if (evaBtn.classList) evaBtn.classList.add('active');
+                    _eva.toggle();
+                });
+                const rel = (ev) => {
+                    if (ev && ev.preventDefault) ev.preventDefault();
+                    if (evaBtn.classList) evaBtn.classList.remove('active');
+                };
+                evaBtn.addEventListener('pointerup', rel);
+                evaBtn.addEventListener('pointercancel', rel);
+                evaBtn.addEventListener('pointerleave', rel);
+            }
+        }
 
         // 点火 / 降落伞按钮：直接调函数（不再模拟已删除的 KeyE / KeyP）
         //   点火 = 整船 mainView 的 toggleEngine（起飞/关机）
@@ -1338,16 +1357,33 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
             const t = PART_TYPES[part.type];
             if (!t) return;
 
-            // 只给「能操作」的零件弹菜单（发动机 / 降落伞 / 分离器）
+            // 只给「能操作」的零件弹菜单（发动机 / 降落伞 / 分离器 / 指令舱）
             const isEngine = part.type === 'engine';
             const isChute = part.type === 'chute';
             const isDecoupler = part.type === 'decoupler';
-            if (!isEngine && !isChute && !isDecoupler) return;
+            const isCapsule = part.type === 'capsule';
+            if (!isEngine && !isChute && !isDecoupler && !isCapsule) return;
 
             const dead = destroyed.has(part.id) || severed.has(part.id);
             let html = '<div class="menu-title">' + t.name + (dead ? '（已损毁）' : '') + '</div>';
 
-            if (isEngine) {
+            if (isCapsule) {
+                // 【指令舱】只有指令舱（有航天员的地方）才能出舱
+                const evaOn = _eva.eva.active;
+                if (dead) {
+                    html += '<div class="menu-item" style="opacity:.45;pointer-events:none">'
+                        + '<span class="mi-icon">×</span>已损毁</div>';
+                    html += '<div class="menu-hint">指令舱坏了，不能用</div>';
+                } else if (evaOn) {
+                    html += '<div class="menu-item" data-act="eva-toggle">'
+                        + '<span class="mi-icon">回</span>回舱</div>';
+                    html += '<div class="menu-hint">香草回舱（要离飞船 60px 以内）</div>';
+                } else {
+                    html += '<div class="menu-item" data-act="eva-toggle">'
+                        + '<span class="mi-icon">出</span>出舱</div>';
+                    html += '<div class="menu-hint">香草穿宇航服飘出去（方向键控制）</div>';
+                }
+            } else if (isEngine) {
                 // 显示「在不在出力」的状态：整船点火中 + 这台没被关 = 熄火按钮
                 const on = engineActive(part);
                 html += '<div class="menu-item" data-act="engine-toggle">'
@@ -1410,6 +1446,7 @@ import { initPauseMenu, setPauseMenuOpen, isPauseMenuOpen } from './ui/pauseMenu
                 if (act === 'engine-toggle') toggleEngineOne(part);
                 else if (act === 'chute-toggle') toggleChuteOne(part);
                 else if (act === 'decoupler-sep') severDecouplerOne(part);
+                else if (act === 'eva-toggle') _eva.toggle();
                 closePartMenu();
             };
         }

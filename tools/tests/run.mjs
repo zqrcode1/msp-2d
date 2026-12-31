@@ -1637,6 +1637,42 @@ test('[出舱] 方向键控制香草（飞船不吃输入）+ 撞星球有碰撞
     resetToGround();
 });
 
+test('[出舱] 只有有指令舱才能出舱 + 指令舱菜单有「出舱」项', () => {
+    resetToGround();
+
+    // 1) 有指令舱 → 能出舱
+    t.setShipDef({ version: 1, name: '有舱', parts: [
+        { id: 'p0', type: 'capsule', x: 0, y: 0 },
+    ]});
+    env.pumpFrames(2);
+    // 可能前一个测试留下 active —— 先确保回舱状态
+    if (t.eva.active) t.toggleEva();
+    const r1 = t.toggleEva();
+    assert(r1 === true && t.eva.active === true, '有指令舱应该能出舱');
+    t.toggleEva();   // 回舱
+
+    // 2) 没有指令舱 → 不能出舱
+    t.setShipDef({ version: 1, name: '无舱', parts: [
+        { id: 'q0', type: 'tank', x: 0, y: 0 },
+        { id: 'q1', type: 'engine', x: 0, y: 6 },
+    ]});
+    env.pumpFrames(2);
+    assert(t.toggleEva() === false && t.eva.active === false, '没有指令舱不能出舱');
+
+    // 3) 指令舱菜单里有「出舱」
+    t.setShipDef({ version: 1, name: '菜单', parts: [
+        { id: 'r0', type: 'capsule', x: 0, y: 0 },
+    ]});
+    env.pumpFrames(2);
+    const cap = t.shipDef.parts.find(p => p.type === 'capsule');
+    const menu = env.elements.get('part-menu');
+    t.openPartMenu(cap, { getBoundingClientRect: () => ({ left: 100, bottom: 200 }) });
+    assert((menu.innerHTML || '').includes('eva-toggle'), '指令舱菜单里应有出舱项');
+
+    t.closePartMenu();
+    resetToGround();
+});
+
 console.log(`结果：${passed} 通过，${failed} 失败`);
 if (failed > 0) {
     console.log('\n失败用例：');
